@@ -517,7 +517,11 @@ LINK_FORMAT=()
   ${LIB_RES[@]+"${LIB_RES[@]}"} --auto-add-overlay --java "$OUT/rjava" ${LIB_PKGS:+--extra-packages "$LIB_PKGS"}
 rm -rf "$OUT/classes" && mkdir -p "$OUT/classes"
 SOURCES=("$PLATFORM/android/java" "$OUT/gen")
-[[ "$CAR" == 1 ]] && SOURCES+=("$PLATFORM/android/car" "$OUT/rjava")
+# The libraries' R classes (car, Firebase / Play services, Play Billing…):
+# their code reads its resource ids from them, so they are compiled whenever a
+# library brings resources.
+[[ -n "$LIB_PKGS" ]] && SOURCES+=("$OUT/rjava")
+[[ "$CAR" == 1 ]] && SOURCES+=("$PLATFORM/android/car")
 [[ -n "$GSERVICES" ]] && SOURCES+=("$PLATFORM/android/fcm")
 [[ "$STORE" == 1 ]] && SOURCES+=("$PLATFORM/android/billing")
 javac --release 17 -nowarn -classpath "$ANDROID_JAR$LIB_JARS" -d "$OUT/classes" $(find "${SOURCES[@]}" -name '*.java')

@@ -627,6 +627,10 @@ public final class PrismHost {
             // A table's rows and cells for TalkBack (#284).
             case "table": PrismTable.set(n, p.getJSONArray("rows")); break;
             case "frame": {
+                // A modal fills its own window (a Dialog's FrameLayout, which
+                // needs its MarginLayoutParams): Prism's frame is not its
+                // place (#347, `app.present`).
+                if (n.kind.equals("modal")) break;
                 JSONArray f = p.getJSONArray("f");
                 JSONObject anim = p.optJSONObject("anim");
                 if (anim != null) {
@@ -1361,7 +1365,10 @@ public final class PrismHost {
                 String a = s.optString("talign", "left");
                 // Absolute: Prism already mirrors alignment for right-to-left languages
                 // (START/END would follow each text's own direction instead).
-                t.setGravity(a.equals("center") ? Gravity.CENTER_HORIZONTAL : a.equals("right") ? Gravity.RIGHT : Gravity.LEFT);
+                int h = a.equals("center") ? Gravity.CENTER_HORIZONTAL : a.equals("right") ? Gravity.RIGHT : Gravity.LEFT;
+                // A text input keeps its line centred in a taller field, as
+                // EditText does (#348); text areas set TOP (PrismForms).
+                t.setGravity(n.kind.equals("text_input") ? h | Gravity.CENTER_VERTICAL : h);
             }
         }
         // Texts: typography and runs (their colors follow light/dark too).
