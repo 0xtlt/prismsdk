@@ -7,6 +7,28 @@ bumps the minor version). Every crate of the workspace shares one version.
 
 ## Unreleased
 
+## 0.7.2 (2026-12-04)
+
+Three Android fixes: apps using Firebase Cloud Messaging (or Play Billing)
+now compile the Play Services `R` classes instead of crashing at launch
+(#346), `app.present()` no longer crashes when laying out a presented modal
+sheet (#347), and fixed-height `text_input` fields centre their text
+vertically (#348). No breaking change.
+
+### Fixed
+
+- Android: compile generated library `R` classes (`$OUT/rjava`) whenever
+  AAR library resources are linked (`LIB_PKGS`), fixing startup
+  `NoClassDefFoundError` with FCM (`google_services`) and Play Billing
+  (#346, #349).
+- Android: ignore `frame` updates on the root `modal` view inside a
+  presented dialog's `FrameLayout`, fixing `ClassCastException`
+  (`PrismLayout$Frame` → `MarginLayoutParams`) on `app.present()` (#347,
+  #349).
+- Android: preserve `Gravity.CENTER_VERTICAL` alongside horizontal text
+  alignment on single-line `text_input` views with a fixed height while
+  keeping `Gravity.TOP` on `text_area` (#348, #349).
+
 ## 0.7.1 (2026-11-28)
 
 Pictures stop piling up in memory: each backend keeps the pictures on
