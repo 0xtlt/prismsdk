@@ -992,6 +992,160 @@ test("placed overlay ResizeObserver coalesces, skips unchanged sizes and breaks 
   assert.ok(reads > 0);
 });
 
+test("oscillation loop breaker holds under per-frame patches and inner popovers follow (#350)", () => {
+  const page = live([
+    { op: "create", id: 2, kind: "view" },
+    { op: "create", id: 3, kind: "overlay" },
+    { op: "config", id: 3, config: "dialog side=bottom align=start placed size=320x0" },
+    { op: "create", id: 4, kind: "view" },
+    { op: "create", id: 5, kind: "overlay" },
+    { op: "config", id: 5, config: "popover side=bottom align=start" },
+    { op: "children", id: 4, children: [5] },
+    { op: "children", id: 3, children: [4] },
+    { op: "create", id: 6, kind: "view" }, // unrelated node patched every frame
+    { op: "children", id: 2, children: [3] },
+    ...root([2, 6]),
+  ]);
+  page.window.innerWidth = 1280;
+  page.window.innerHeight = 900;
+  const anchor = page.node(2);
+  anchor.getBoundingClientRect = () => ({ left: 400, top: 430, width: 200, height: 40, right: 600, bottom: 470 });
+  const box = page.node(3).firstChild;
+  // Feedback loop: 600 px tall when placed (cannot fit above or below -> centered),
+  // 170 px tall when centered (fits below -> placed again).
+  box.getBoundingClientRect = () => {
+    const h = box.dataset.prismPlaced === "1" ? 600 : 170;
+    return { left: 0, top: 0, width: 320, height: h, right: 320, bottom: h };
+  };
+  page.ws.deliver({ t: "patch", p: [{ op: "value", id: 3, value: 1 }] });
+  flushFrames(page);
+  const ro = page.window.resizeObservers.find((o) => o.targets.includes(box));
+  assert.ok(ro);
+
+  // Unrelated per-frame patch (e.g. a running animation elsewhere) must NOT reset the breaker.
+  let flips = 0;
+  let prevPlaced = box.dataset.prismPlaced;
+  for (let frame = 0; frame < 30; frame++) {
+    page.ws.deliver({ t: "patch", p: [{ op: "text", id: 6, text: `f${frame}` }] });
+    ro.cb([{ target: box }]);
+    flushFrames(page);
+    if (box.dataset.prismPlaced !== prevPlaced) {
+      flips++;
+      prevPlaced = box.dataset.prismPlaced;
+    }
+  }
+  assert.ok(flips >= 1 && flips <= 4, `unrelated per-frame patches must not defeat loop breaker (saw ${flips} flips)`);
+
+  // Even a per-frame patch touching the dialog's own subtree is capped until an idle frame.
+  const pageSub = live([
+    { op: "create", id: 2, kind: "view" },
+    { op: "create", id: 3, kind: "overlay" },
+    { op: "config", id: 3, config: "dialog side=bottom align=start placed size=320x0" },
+    { op: "create", id: 4, kind: "view" },
+    { op: "children", id: 3, children: [4] },
+    { op: "children", id: 2, children: [3] },
+    ...root([2]),
+  ]);
+  pageSub.window.innerWidth = 1280;
+  pageSub.window.innerHeight = 900;
+  pageSub.node(2).getBoundingClientRect = () => ({ left: 400, top: 430, width: 200, height: 40, right: 600, bottom: 470 });
+  const subBox = pageSub.node(3).firstChild;
+  subBox.getBoundingClientRect = () => {
+    const h = subBox.dataset.prismPlaced === "1" ? 600 : 170;
+    return { left: 0, top: 0, width: 320, height: h, right: 320, bottom: h };
+  };
+  pageSub.ws.deliver({ t: "patch", p: [{ op: "value", id: 3, value: 1 }] });
+  flushFrames(pageSub);
+  const subRo = pageSub.window.resizeObservers.find((o) => o.targets.includes(subBox));
+  let subtreeFlips = 0;
+  prevPlaced = subBox.dataset.prismPlaced;
+  for (let frame = 0; frame < 20; frame++) {
+    pageSub.ws.deliver({ t: "patch", p: [{ op: "text", id: 4, text: `s${frame}` }] });
+    subRo.cb([{ target: subBox }]);
+    flushFrames(pageSub);
+    if (subBox.dataset.prismPlaced !== prevPlaced) {
+      subtreeFlips++;
+      prevPlaced = subBox.dataset.prismPlaced;
+    }
+  }
+  assert.ok(subtreeFlips >= 2 && subtreeFlips <= 7, `hard cap must stop oscillation even under subtree patches (saw ${subtreeFlips} flips)`);
+
+  // Caret-anchored popover: replaceAtCaret() on unrelated batches must not clear its loop breaker either.
+  const pageCaret = live([
+    { op: "create", id: 2, kind: "view" },
+    { op: "create", id: 4, kind: "text_input" }, { op: "text", id: 4, text: "abc" },
+    { op: "create", id: 3, kind: "overlay" },
+    { op: "config", id: 3, config: "popover keepfocus side=bottom anchor=caret" },
+    { op: "create", id: 6, kind: "view" },
+    { op: "children", id: 2, children: [4, 3] },
+    ...root([2, 6]),
+  ]);
+  pageCaret.window.innerWidth = 1280;
+  pageCaret.window.innerHeight = 800;
+  pageCaret.node(2).getBoundingClientRect = () => ({ left: 60, top: 500, width: 200, height: 40, right: 260, bottom: 540 });
+  pageCaret.node(4).getBoundingClientRect = () => ({ left: 60, top: 500, width: 200, height: 40, right: 260, bottom: 540 });
+  const caretBox = pageCaret.node(3).firstChild;
+  let caretH = 100;
+  caretBox.getBoundingClientRect = () => ({ left: 0, top: 0, width: 120, height: caretH, right: 120, bottom: caretH });
+  pageCaret.ws.deliver({ t: "patch", p: [{ op: "value", id: 3, value: 1 }] });
+  flushFrames(pageCaret);
+  const caretRo = pageCaret.window.resizeObservers.find((o) => o.targets.includes(caretBox));
+  assert.ok(caretRo);
+  // Start a resize-driven chain (100 -> 300 -> 200), then deliver an unrelated batch
+  // that triggers replaceAtCaret(). The chain must survive so bouncing back to 300
+  // is still recognized as a cycle instead of scheduling another frame.
+  caretH = 300;
+  caretRo.cb([{ target: caretBox }]);
+  flushFrames(pageCaret); // records 300 in _placeChain, queues reset frame
+  caretH = 200;
+  caretRo.cb([{ target: caretBox }]); // schedules resize rAF (keeps reset frame from clearing)
+  flushFrames(pageCaret); // records 200 in _placeChain, queues new reset frame
+  pageCaret.ws.deliver({ t: "patch", p: [{ op: "text", id: 6, text: "tick" }] }); // runs replaceAtCaret()
+  caretH = 300;
+  const pendingBefore = pageCaret.frames.length;
+  caretRo.cb([{ target: caretBox }]);
+  assert.equal(pageCaret.frames.length, pendingBefore, "replaceAtCaret() on unrelated batch must not clear _placeChain");
+
+  // Nested popover inside a placed dialog follows when the dialog grows and re-places.
+  const page2 = live([
+    { op: "create", id: 2, kind: "view" },
+    { op: "create", id: 3, kind: "overlay" },
+    { op: "config", id: 3, config: "dialog side=leading align=start placed bare size=320x0" },
+    { op: "create", id: 4, kind: "view" },
+    { op: "create", id: 5, kind: "overlay" },
+    { op: "config", id: 5, config: "popover side=bottom align=start" },
+    { op: "children", id: 4, children: [5] },
+    { op: "children", id: 3, children: [4] },
+    { op: "children", id: 2, children: [3] },
+    ...root([2]),
+  ]);
+  page2.window.innerWidth = 1280;
+  page2.window.innerHeight = 900;
+  const anchor2 = page2.node(2);
+  anchor2.getBoundingClientRect = () => ({ left: 500, top: 700, width: 200, height: 40, right: 700, bottom: 740 });
+  const dlgBox = page2.node(3).firstChild;
+  const innerAnchor = page2.node(4);
+  const popBox = page2.node(5).firstChild;
+  let dlgH = 170;
+  dlgBox.getBoundingClientRect = () => ({ left: 0, top: 0, width: 320, height: dlgH, right: 320, bottom: dlgH });
+  innerAnchor.getBoundingClientRect = () => {
+    const dlgTop = parseFloat(dlgBox.style.top) || 0;
+    return { left: 180, top: dlgTop + 20, width: 100, height: 24, right: 280, bottom: dlgTop + 44 };
+  };
+  popBox.getBoundingClientRect = () => ({ left: 0, top: 0, width: 120, height: 60, right: 120, bottom: 60 });
+  page2.ws.deliver({ t: "patch", p: [{ op: "value", id: 3, value: 1 }, { op: "value", id: 5, value: 1 }] });
+  flushFrames(page2);
+  assert.equal(dlgBox.style.top, "700px");
+  assert.equal(popBox.style.top, "750px", "popover sits 6 px below inner anchor (700 + 44 + 6)");
+
+  const dlgRo = page2.window.resizeObservers.find((o) => o.targets.includes(dlgBox));
+  dlgH = 570;
+  dlgRo.cb([{ target: dlgBox }]);
+  flushFrames(page2);
+  assert.equal(dlgBox.style.top, "322px");
+  assert.equal(popBox.style.top, "372px", "inner popover moves with its dialog (322 + 44 + 6)");
+});
+
 test("placed overlays still work when ResizeObserver is unavailable (#350)", () => {
   const page = boot({ resizeObserver: false });
   page.ws.open();

@@ -612,7 +612,13 @@ export function boot({ ssr = "", layers = null, path = "/", base = "", glyphs = 
     resizeObservers: [],
     matchMedia: () => ({ matches: false, addEventListener() {} }),
     getComputedStyle: (el) => ({ position: el.style.position || "static", overflowX: el.style.overflowX || "visible", overflowY: el.style.overflowY || "visible" }),
-    requestAnimationFrame: (fn) => { const id = ++rafId; rafMap.set(id, fn); frames.push(fn); return id; },
+    requestAnimationFrame: (fn) => {
+      const id = ++rafId;
+      const run = (...args) => { rafMap.delete(id); return fn(...args); };
+      rafMap.set(id, run);
+      frames.push(run);
+      return id;
+    },
     cancelAnimationFrame: (id) => {
       const fn = rafMap.get(id);
       if (!fn) return;

@@ -746,6 +746,7 @@
    *  again when the window resizes or scrolls, or when the box or anchor
    *  changes size (#350). */
   const placedOverlays = new Set();
+  const MAX_PLACE_CHAIN = 6;
   const isPlacedOverlay = (el) => el._boxKind === "popover" || (el._boxKind === "dialog" && el._placed);
   const overlaySizeKey = (box, anchor) => {
     const b = box.getBoundingClientRect();
@@ -763,6 +764,7 @@
     }
   }
   function untrackPlacedOverlay(el) {
+    if (!placedOverlays.has(el) && !el._placeObserver && !el._placeRaf && !el._placeResetRaf) return;
     placedOverlays.delete(el);
     cancelOverlayPlace(el);
     if (el._placeObserver) {
@@ -773,6 +775,16 @@
     el._placeAnchor = null;
     el._placeSize = null;
     el._placeChain = null;
+    el._placeChainCount = 0;
+  }
+  function markPatchedOverlay(node) {
+    if (!node || placedOverlays.size === 0) return;
+    for (const ov of placedOverlays) {
+      if (!ov._placeChain) continue;
+      if (node === ov || node === ov.parentElement || (ov._box && ov._box.contains(node))) {
+        ov._placeChain = null;
+      }
+    }
   }
   function clearPlacedOverlays() {
     for (const el of [...placedOverlays]) untrackPlacedOverlay(el);
@@ -805,13 +817,17 @@
         if (box && anchor && box.isConnected) {
           if (!el._placeChain) el._placeChain = new Set();
           el._placeChain.add(overlaySizeKey(box, anchor));
+          el._placeChainCount = (el._placeChainCount || 0) + 1;
         }
         applyOverlayPlacement(el);
         if (!el._placeResetRaf) {
           const resetId = requestAnimationFrame(() => {
             if (el._placeResetRaf !== resetId) return;
             el._placeResetRaf = 0;
-            if (!el._placeRaf) el._placeChain = null;
+            if (!el._placeRaf) {
+              el._placeChain = null;
+              el._placeChainCount = 0;
+            }
           });
           el._placeResetRaf = resetId;
         }
@@ -827,7 +843,10 @@
     if (!box || !anchor || !box.isConnected) return;
     const key = overlaySizeKey(box, anchor);
     if (key === el._placeSize) return;
-    if (el._placeChain && el._placeChain.has(key)) { el._placeSize = key; return; }
+    if ((el._placeChainCount || 0) >= MAX_PLACE_CHAIN || (el._placeChain && el._placeChain.has(key))) {
+      el._placeSize = key;
+      return;
+    }
     schedulePlaceOverlay(el, true);
   }
   /** Open overlays not shown yet: inserted already open, their box is not
@@ -1175,6 +1194,7 @@
    *  when neither side has room (a phone, #79). */
   function placeOverlay(el) {
     el._placeChain = null;
+    el._placeChainCount = 0;
     applyOverlayPlacement(el);
   }
   function applyOverlayPlacement(el) {
@@ -1194,14 +1214,28 @@
       el._placeSize = `${round(b.width)},${round(b.height)},${round(ar.left)},${round(ar.top)},${round(ar.width)},${round(ar.height)}`;
       const rtl = document.documentElement.dir === "rtl";
       const { left, top, side, fits } = placeBeside(a, b.width, b.height, el._side, el._align, rtl, popover ? 6 : 8, 8);
-      if (!popover) {
-        if (!fits) { unplace(el); return; }
-        if (box.dataset.prismPlaced !== "1") box.dataset.prismPlaced = "1";
+      const prevPlaced = box.dataset.prismPlaced;
+      const prevLeft = box.style.left, prevTop = box.style.top, prevSide = box.dataset.side;
+      if (!popover && !fits) {
+        unplace(el);
+      } else {
+        if (!popover && box.dataset.prismPlaced !== "1") box.dataset.prismPlaced = "1";
+        const l = `${round(left)}px`, tp = `${round(top)}px`;
+        if (box.style.left !== l) box.style.left = l;
+        if (box.style.top !== tp) box.style.top = tp;
+        if (box.dataset.side !== side) box.dataset.side = side;
       }
-      const l = `${round(left)}px`, tp = `${round(top)}px`;
-      if (box.style.left !== l) box.style.left = l;
-      if (box.style.top !== tp) box.style.top = tp;
-      if (box.dataset.side !== side) box.dataset.side = side;
+      const moved = box.dataset.prismPlaced !== prevPlaced
+        || box.style.left !== prevLeft
+        || box.style.top !== prevTop
+        || box.dataset.side !== prevSide;
+      if (moved && placedOverlays.size > 1) {
+        for (const other of placedOverlays) {
+          if (other !== el && other._open && !other._placing && box.contains(other)) {
+            applyOverlayPlacement(other);
+          }
+        }
+      }
     } finally {
       el._placing = false;
     }
@@ -1284,7 +1318,7 @@
   /** Overlays at a caret, or in a field (a chip, #327), placed again: the
    *  caret moved, the text moved the chip. */
   function replaceAtCaret() {
-    for (const el of placedOverlays) if (el._anchor !== "parent") placeOverlay(el);
+    for (const el of placedOverlays) if (el._anchor !== "parent") applyOverlayPlacement(el);
   }
   document.addEventListener("selectionchange", replaceAtCaret);
   for (const t of ["input", "keyup", "pointerup", "focusin"]) document.addEventListener(t, replaceAtCaret, true);
@@ -8464,10 +8498,12 @@
       unsaved = !!msg.unsaved;
     }
     quiet = msg.t === "reset";
-    msg.p.forEach(apply);
+    for (const p of msg.p) {
+      if (p.id !== undefined) markPatchedOverlay(nodes.get(p.id));
+      apply(p);
+    }
     if (radiosDirty) roveRadios();
     flushOverlays();
-    for (const el of placedOverlays) el._placeChain = null;
     // The field moved or the list changed size (#328).
     replaceAtCaret();
     focusAsked = null;
