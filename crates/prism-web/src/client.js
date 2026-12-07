@@ -743,8 +743,112 @@
 
   // --- Overlays (#19): sheets, dialogs, popovers without a route ---------------
   /** Open popovers, and dialogs placed beside their anchor (#79): placed
-   *  again when the window resizes or scrolls. */
+   *  again when the window resizes or scrolls, or when the box or anchor
+   *  changes size (#350). */
   const placedOverlays = new Set();
+  const MAX_PLACE_CHAIN = 6;
+  const isPlacedOverlay = (el) => el._boxKind === "popover" || (el._boxKind === "dialog" && el._placed);
+  const overlaySizeKey = (box, anchor) => {
+    const b = box.getBoundingClientRect();
+    const a = anchor.getBoundingClientRect();
+    return `${round(b.width)},${round(b.height)},${round(a.left)},${round(a.top)},${round(a.width)},${round(a.height)}`;
+  };
+  function cancelOverlayPlace(el) {
+    if (el._placeRaf) {
+      if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(el._placeRaf);
+      el._placeRaf = 0;
+    }
+    if (el._placeResetRaf) {
+      if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(el._placeResetRaf);
+      el._placeResetRaf = 0;
+    }
+  }
+  function untrackPlacedOverlay(el) {
+    if (!placedOverlays.has(el) && !el._placeObserver && !el._placeRaf && !el._placeResetRaf) return;
+    placedOverlays.delete(el);
+    cancelOverlayPlace(el);
+    if (el._placeObserver) {
+      el._placeObserver.disconnect();
+      el._placeObserver = null;
+    }
+    el._placeBox = null;
+    el._placeAnchor = null;
+    el._placeSize = null;
+    el._placeChain = null;
+    el._placeChainCount = 0;
+  }
+  function markPatchedOverlay(node) {
+    if (!node || placedOverlays.size === 0) return;
+    for (const ov of placedOverlays) {
+      if (!ov._placeChain) continue;
+      if (node === ov || node === ov.parentElement || (ov._box && ov._box.contains(node))) {
+        ov._placeChain = null;
+      }
+    }
+  }
+  function clearPlacedOverlays() {
+    for (const el of [...placedOverlays]) untrackPlacedOverlay(el);
+  }
+  function trackPlacedOverlay(el) {
+    placedOverlays.add(el);
+    const box = el._box, anchor = el.parentElement;
+    if (!box) return;
+    if (el._placeObserver && el._placeBox === box && el._placeAnchor === anchor) return;
+    if (el._placeObserver) {
+      el._placeObserver.disconnect();
+      el._placeObserver = null;
+    }
+    el._placeBox = box;
+    el._placeAnchor = anchor;
+    if (typeof ResizeObserver !== "function") return;
+    const ro = new ResizeObserver(() => onOverlayResize(el));
+    ro.observe(box);
+    if (anchor && anchor !== box) ro.observe(anchor);
+    el._placeObserver = ro;
+  }
+  function schedulePlaceOverlay(el, fromResize = false) {
+    if (!el._open || !placedOverlays.has(el) || el._placeRaf) return;
+    const id = requestAnimationFrame(() => {
+      if (el._placeRaf !== id) return;
+      el._placeRaf = 0;
+      if (!placedOverlays.has(el) || !el._open) return;
+      if (fromResize) {
+        const box = el._box, anchor = el.parentElement;
+        if (box && anchor && box.isConnected) {
+          if (!el._placeChain) el._placeChain = new Set();
+          el._placeChain.add(overlaySizeKey(box, anchor));
+          el._placeChainCount = (el._placeChainCount || 0) + 1;
+        }
+        applyOverlayPlacement(el);
+        if (!el._placeResetRaf) {
+          const resetId = requestAnimationFrame(() => {
+            if (el._placeResetRaf !== resetId) return;
+            el._placeResetRaf = 0;
+            if (!el._placeRaf) {
+              el._placeChain = null;
+              el._placeChainCount = 0;
+            }
+          });
+          el._placeResetRaf = resetId;
+        }
+      } else {
+        placeOverlay(el);
+      }
+    });
+    el._placeRaf = id;
+  }
+  function onOverlayResize(el) {
+    if (el._placing || !el._open || !placedOverlays.has(el)) return;
+    const box = el._box, anchor = el.parentElement;
+    if (!box || !anchor || !box.isConnected) return;
+    const key = overlaySizeKey(box, anchor);
+    if (key === el._placeSize) return;
+    if ((el._placeChainCount || 0) >= MAX_PLACE_CHAIN || (el._placeChain && el._placeChain.has(key))) {
+      el._placeSize = key;
+      return;
+    }
+    schedulePlaceOverlay(el, true);
+  }
   /** Open overlays not shown yet: inserted already open, their box is not
    *  in the document until the patch that places their parent (#70). */
   const pendingOverlays = new Set();
@@ -760,7 +864,7 @@
   function overlayDismissed(el, reason) {
     if (!el._open || el._closing) return;
     el._open = false;
-    placedOverlays.delete(el);
+    untrackPlacedOverlay(el);
     hideOverlay(el);
     send({ t: "back", id: Number(el.dataset.pid), depth: 0, reason: reason || "unknown" });
   }
@@ -857,6 +961,7 @@
     visualViewport.addEventListener("scroll", placeKeyboardBars);
   }
   function keyboardBox(el, t) {
+    untrackPlacedOverlay(el);
     el._kbField = t.includes("field");
     let box = el._box;
     if (!box || el._boxKind !== "keyboard") {
@@ -905,6 +1010,7 @@
     let box = el._box;
     if (!box || el._boxKind !== kind) {
       const old = box;
+      if (old) untrackPlacedOverlay(el);
       box = document.createElement(kind === "popover" ? "div" : "dialog");
       box.className = `prism-overlay-box prism-ov-${kind}`;
       if (kind === "popover") {
@@ -961,6 +1067,7 @@
       else delete box.dataset[`prism${axis.toUpperCase()}`];
     }
     if (kind === "dialog" && !el._placed) unplace(el);
+    if (!isPlacedOverlay(el)) untrackPlacedOverlay(el);
     if (el._open) showOverlay(el);
   }
   function showOverlay(el) {
@@ -978,9 +1085,9 @@
       } else box.dataset.open = "1";
       // The anchor's field keeps the focus.
       if (el._keepFocus && focused && focused !== document.activeElement && box.contains(document.activeElement)) focused.focus?.();
-      placedOverlays.add(el);
+      trackPlacedOverlay(el);
       placeOverlay(el);
-      requestAnimationFrame(() => placeOverlay(el));
+      schedulePlaceOverlay(el);
     } else {
       if (!box.open && !box.hasAttribute("open")) {
         if (typeof box.showModal === "function" && box.isConnected) box.showModal();
@@ -990,21 +1097,21 @@
       }
       // Still modal, beside its anchor instead of centered.
       if (el._boxKind === "dialog" && el._placed) {
-        placedOverlays.add(el);
+        trackPlacedOverlay(el);
         placeOverlay(el);
-        requestAnimationFrame(() => placeOverlay(el));
+        schedulePlaceOverlay(el);
       }
     }
     raiseLayers();
   }
   function hideOverlay(el) {
     pendingOverlays.delete(el);
+    untrackPlacedOverlay(el);
     const box = el._box;
     if (!box) return;
     if (el._boxKind === "keyboard") return syncKeyboardBars();
     el._closing = true;
     try {
-      placedOverlays.delete(el);
       if (el._boxKind === "popover") {
         if (typeof box.hidePopover === "function") { if (box.matches(":popover-open")) box.hidePopover(); }
         else delete box.dataset.open;
@@ -1086,21 +1193,52 @@
    *  in it, #328, or a chip, #327); a placed dialog beside it, or centered
    *  when neither side has room (a phone, #79). */
   function placeOverlay(el) {
+    el._placeChain = null;
+    el._placeChainCount = 0;
+    applyOverlayPlacement(el);
+  }
+  function applyOverlayPlacement(el) {
+    if (el._placing) return;
     const box = el._box, anchor = el.parentElement;
-    if (!box || !anchor || !el._open) return;
+    if (!box || !anchor || !el._open || !box.isConnected) return;
     const popover = el._boxKind === "popover";
     if (!popover && !(el._boxKind === "dialog" && el._placed)) return;
-    const a = el._anchor === "caret" ? caretAnchor(anchor, el) : fieldAnchor(el) || anchor.getBoundingClientRect();
-    const b = box.getBoundingClientRect();
-    const rtl = document.documentElement.dir === "rtl";
-    const { left, top, side, fits } = placeBeside(a, b.width, b.height, el._side, el._align, rtl, popover ? 6 : 8, 8);
-    if (!popover) {
-      if (!fits) return unplace(el);
-      box.dataset.prismPlaced = "1";
+    if (placedOverlays.has(el) && (el._placeBox !== box || el._placeAnchor !== anchor)) {
+      trackPlacedOverlay(el);
     }
-    box.style.left = `${round(left)}px`;
-    box.style.top = `${round(top)}px`;
-    box.dataset.side = side;
+    el._placing = true;
+    try {
+      const ar = anchor.getBoundingClientRect();
+      const a = el._anchor === "caret" ? caretAnchor(anchor, el) : fieldAnchor(el) || ar;
+      const b = box.getBoundingClientRect();
+      el._placeSize = `${round(b.width)},${round(b.height)},${round(ar.left)},${round(ar.top)},${round(ar.width)},${round(ar.height)}`;
+      const rtl = document.documentElement.dir === "rtl";
+      const { left, top, side, fits } = placeBeside(a, b.width, b.height, el._side, el._align, rtl, popover ? 6 : 8, 8);
+      const prevPlaced = box.dataset.prismPlaced;
+      const prevLeft = box.style.left, prevTop = box.style.top, prevSide = box.dataset.side;
+      if (!popover && !fits) {
+        unplace(el);
+      } else {
+        if (!popover && box.dataset.prismPlaced !== "1") box.dataset.prismPlaced = "1";
+        const l = `${round(left)}px`, tp = `${round(top)}px`;
+        if (box.style.left !== l) box.style.left = l;
+        if (box.style.top !== tp) box.style.top = tp;
+        if (box.dataset.side !== side) box.dataset.side = side;
+      }
+      const moved = box.dataset.prismPlaced !== prevPlaced
+        || box.style.left !== prevLeft
+        || box.style.top !== prevTop
+        || box.dataset.side !== prevSide;
+      if (moved && placedOverlays.size > 1) {
+        for (const other of placedOverlays) {
+          if (other !== el && other._open && !other._placing && box.contains(other)) {
+            applyOverlayPlacement(other);
+          }
+        }
+      }
+    } finally {
+      el._placing = false;
+    }
   }
   /** A dialog back in the middle of the window. */
   function unplace(el) {
@@ -1180,7 +1318,7 @@
   /** Overlays at a caret, or in a field (a chip, #327), placed again: the
    *  caret moved, the text moved the chip. */
   function replaceAtCaret() {
-    for (const el of placedOverlays) if (el._anchor !== "parent") placeOverlay(el);
+    for (const el of placedOverlays) if (el._anchor !== "parent") applyOverlayPlacement(el);
   }
   document.addEventListener("selectionchange", replaceAtCaret);
   for (const t of ["input", "keyup", "pointerup", "focusin"]) document.addEventListener(t, replaceAtCaret, true);
@@ -4105,7 +4243,7 @@
           // The content goes in the dialog or popover box.
           if (!el._box) overlayBox(el, "sheet");
           setChildren(el._box, p.children);
-          if (el._open) requestAnimationFrame(() => placeOverlay(el));
+          if (el._open) { el._placeChain = null; schedulePlaceOverlay(el); }
         } else if (el._head) {
           tableRows(el, p.children);
         } else if (el._cell) {
@@ -4185,7 +4323,7 @@
           if (el._kGlobal) globalKeys--;
           if (el._dropTypes) dropTargets--;
           if (el._list) el._list.remove();
-          placedOverlays.delete(el);
+          untrackPlacedOverlay(el);
           pendingOverlays.delete(el);
           if (keyboardBars.delete(el)) el._box?.remove();
           if (el._carets) dropCarets(el);
@@ -8353,14 +8491,17 @@
     if (msg.t === "reset") {
       sceneResetStart();
       nodes.clear(); clearStates(); stacks = []; hist = null; userNavigated = false;
-      globalKeys = 0; placedOverlays.clear(); pendingOverlays.clear(); layerHost.replaceChildren();
+      globalKeys = 0; clearPlacedOverlays(); pendingOverlays.clear(); layerHost.replaceChildren();
       document.querySelectorAll("datalist[id^=prism-list-]").forEach((d) => d.remove());
       appTitle = msg.title || "";
       showTitle();
       unsaved = !!msg.unsaved;
     }
     quiet = msg.t === "reset";
-    msg.p.forEach(apply);
+    for (const p of msg.p) {
+      if (p.id !== undefined) markPatchedOverlay(nodes.get(p.id));
+      apply(p);
+    }
     if (radiosDirty) roveRadios();
     flushOverlays();
     // The field moved or the list changed size (#328).

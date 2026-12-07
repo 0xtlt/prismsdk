@@ -534,7 +534,7 @@ export function withShaders(source) {
  * when `layers` is given, a `<div id="prism-layers">` holding it), and
  * returns the page, its window and the socket it opened.
  */
-export function boot({ ssr = "", layers = null, path = "/", base = "", glyphs = { plus: "+", gear: "⚙", house: "⌂" }, fetch = null, search = "", nonce = "", importModule = null, decompress = true, pageId = "", schemes = null } = {}) {
+export function boot({ ssr = "", layers = null, path = "/", base = "", glyphs = { plus: "+", gear: "⚙", house: "⌂" }, fetch = null, search = "", nonce = "", importModule = null, decompress = true, resizeObserver = true, pageId = "", schemes = null } = {}) {
   const document = new Document();
   const customElements = new CustomElementRegistry();
   document.registry = customElements;
@@ -552,6 +552,8 @@ export function boot({ ssr = "", layers = null, path = "/", base = "", glyphs = 
   document.title = "Prism";
   const timers = [];
   const frames = [];
+  let rafId = 0;
+  const rafMap = new Map();
   const history = {
     entries: [{ state: null, url: path }],
     index: 0,
@@ -599,12 +601,31 @@ export function boot({ ssr = "", layers = null, path = "/", base = "", glyphs = 
     screen: { width: 1440, height: 900 },
     navigator: { userAgent: "node-test", maxTouchPoints: 0 },
     WebSocket: Socket,
-    ResizeObserver: class { constructor(cb) { this.cb = cb; win.resizeObservers.push(this); this.targets = []; } observe(t) { this.targets.push(t); } unobserve(t) { this.targets = this.targets.filter((x) => x !== t); } },
+    ...(resizeObserver ? {
+      ResizeObserver: class {
+        constructor(cb) { this.cb = cb; win.resizeObservers.push(this); this.targets = []; this.disconnected = false; }
+        observe(t) { if (!this.targets.includes(t)) this.targets.push(t); }
+        unobserve(t) { this.targets = this.targets.filter((x) => x !== t); }
+        disconnect() { this.targets = []; this.disconnected = true; }
+      },
+    } : {}),
     resizeObservers: [],
     matchMedia: () => ({ matches: false, addEventListener() {} }),
     getComputedStyle: (el) => ({ position: el.style.position || "static", overflowX: el.style.overflowX || "visible", overflowY: el.style.overflowY || "visible" }),
-    requestAnimationFrame: (fn) => frames.push(fn),
-    cancelAnimationFrame: () => {},
+    requestAnimationFrame: (fn) => {
+      const id = ++rafId;
+      const run = (...args) => { rafMap.delete(id); return fn(...args); };
+      rafMap.set(id, run);
+      frames.push(run);
+      return id;
+    },
+    cancelAnimationFrame: (id) => {
+      const fn = rafMap.get(id);
+      if (!fn) return;
+      rafMap.delete(id);
+      const i = frames.indexOf(fn);
+      if (i >= 0) frames.splice(i, 1);
+    },
     setTimeout: (fn, ms) => timers.push({ fn, ms }) ,
     clearTimeout: () => {},
     setInterval: () => 0,
