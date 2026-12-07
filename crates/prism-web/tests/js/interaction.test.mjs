@@ -702,6 +702,318 @@ test("a bare dialog drops Prism's box and stays modal (#166)", async () => {
   assert.ok(css.indexOf(rule) > css.indexOf('[data-prism-backdrop="clear"] {'), "after the clear backdrop's border and shadow");
 });
 
+test("a placed dialog re-places when nested content grows or shrinks (#350)", () => {
+  const page = live([
+    { op: "create", id: 2, kind: "view" },
+    { op: "create", id: 3, kind: "overlay" },
+    { op: "config", id: 3, config: "dialog side=leading align=start placed bare size=320x0" },
+    { op: "create", id: 4, kind: "view" },
+    { op: "children", id: 3, children: [4] },
+    { op: "children", id: 2, children: [3] },
+    ...root([2]),
+  ]);
+  page.window.innerWidth = 1280;
+  page.window.innerHeight = 900;
+  const anchor = page.node(2);
+  anchor.getBoundingClientRect = () => ({ left: 500, top: 700, width: 200, height: 40, right: 700, bottom: 740 });
+  const box = page.node(3).firstChild;
+  let boxH = 170;
+  box.getBoundingClientRect = () => ({ left: 0, top: 0, width: 320, height: boxH, right: 320, bottom: boxH });
+  page.ws.deliver({ t: "patch", p: [{ op: "value", id: 3, value: 1 }] });
+  flushFrames(page);
+  assert.equal(box.dataset.prismPlaced, "1");
+  assert.equal(box.dataset.side, "left");
+  assert.equal(box.style.left, "172px");
+  assert.equal(box.style.top, "700px");
+
+  const ro = page.window.resizeObservers.find((o) => o.targets.includes(box));
+  assert.ok(ro, "the placed dialog's box is observed");
+  assert.ok(ro.targets.includes(anchor), "its anchor is observed too");
+
+  // Nested content grows inside child 4 (overlay's direct child does not change).
+  page.ws.deliver({ t: "patch", p: [
+    { op: "create", id: 5, kind: "view" },
+    { op: "children", id: 4, children: [5] },
+  ] });
+  boxH = 570;
+  ro.cb([{ target: box }]);
+  flushFrames(page);
+  assert.equal(box.style.left, "172px");
+  assert.equal(box.style.top, "322px", "clamped inside the 900 px window (900 - 570 - 8)");
+
+  // Nested content collapses back: the dialog returns beside its anchor's top.
+  page.ws.deliver({ t: "patch", p: [{ op: "children", id: 4, children: [] }] });
+  boxH = 170;
+  ro.cb([{ target: box }]);
+  flushFrames(page);
+  assert.equal(box.style.top, "700px");
+});
+
+test("placed overlays flip, unplace, track anchor resizes and isolate siblings (#350)", () => {
+  const page = live([
+    { op: "create", id: 2, kind: "view" },
+    { op: "create", id: 3, kind: "overlay" },
+    { op: "config", id: 3, config: "popover side=bottom align=start" },
+    { op: "create", id: 4, kind: "overlay" },
+    { op: "config", id: 4, config: "dialog side=trailing align=start placed" },
+    { op: "children", id: 2, children: [3, 4] },
+    ...root([2]),
+  ]);
+  page.window.innerWidth = 1000;
+  page.window.innerHeight = 900;
+  const anchor = page.node(2);
+  let anchorW = 200;
+  anchor.getBoundingClientRect = () => ({ left: 400, top: 500, width: anchorW, height: 40, right: 400 + anchorW, bottom: 540 });
+  const pop = page.node(3).firstChild;
+  let popH = 100;
+  pop.getBoundingClientRect = () => ({ left: 0, top: 0, width: 120, height: popH, right: 120, bottom: popH });
+  const dlg = page.node(4).firstChild;
+  let dlgW = 300;
+  dlg.getBoundingClientRect = () => ({ left: 0, top: 0, width: dlgW, height: 200, right: dlgW, bottom: 200 });
+
+  page.ws.deliver({ t: "patch", p: [{ op: "value", id: 3, value: 1 }, { op: "value", id: 4, value: 1 }] });
+  flushFrames(page);
+  assert.equal(pop.dataset.side, "bottom");
+  assert.equal(pop.style.top, "546px");
+  assert.equal(dlg.dataset.prismPlaced, "1");
+  assert.equal(dlg.dataset.side, "right");
+  assert.equal(dlg.style.left, "608px");
+
+  const popRo = page.window.resizeObservers.find((o) => o.targets.includes(pop));
+  const dlgRo = page.window.resizeObservers.find((o) => o.targets.includes(dlg));
+  assert.ok(popRo && dlgRo && popRo !== dlgRo);
+
+  // Popover grows too tall to fit below: flips above the anchor.
+  popH = 400;
+  popRo.cb([{ target: pop }]);
+  flushFrames(page);
+  assert.equal(pop.dataset.side, "top");
+  assert.equal(pop.style.top, "94px");
+  // Idle frame clears the resize chain, then shrinking flips back below.
+  flushFrames(page);
+  popH = 100;
+  popRo.cb([{ target: pop }]);
+  flushFrames(page);
+  assert.equal(pop.dataset.side, "bottom");
+  assert.equal(pop.style.top, "546px");
+
+  // Placed dialog grows wider than either side has room for: unplaces (centers),
+  // keeping its observer so shrinking back places it beside the anchor again.
+  dlgW = 500;
+  dlgRo.cb([{ target: dlg }]);
+  flushFrames(page);
+  assert.equal(dlg.dataset.prismPlaced, undefined);
+  assert.equal(dlg.style.left, "");
+  assert.equal(dlgRo.disconnected, false);
+  flushFrames(page);
+  dlgW = 300;
+  dlgRo.cb([{ target: dlg }]);
+  flushFrames(page);
+  assert.equal(dlg.dataset.prismPlaced, "1");
+  assert.equal(dlg.style.left, "608px");
+
+  // Anchor resizes wider: closing the popover leaves the sibling dialog observing.
+  page.ws.deliver({ t: "patch", p: [{ op: "value", id: 3, value: 0 }] });
+  assert.equal(popRo.disconnected, true);
+  assert.equal(dlgRo.disconnected, false);
+  anchorW = 260;
+  dlgRo.cb([{ target: anchor }]);
+  flushFrames(page);
+  assert.equal(dlg.style.left, "668px", "follows the wider anchor");
+});
+
+test("placed overlay ResizeObserver disconnects on close, mode switch, replacement, destroy and reset (#350)", () => {
+  const page = live([
+    { op: "create", id: 2, kind: "view" },
+    { op: "create", id: 3, kind: "overlay" },
+    { op: "config", id: 3, config: "dialog side=trailing placed" },
+    { op: "children", id: 2, children: [3] },
+    ...root([2]),
+  ]);
+  placed(page.node(2));
+  const ov = page.node(3);
+  let box = ov.firstChild;
+  let boxH = 150;
+  const bindRect = (b) => { b.getBoundingClientRect = () => ({ left: 0, top: 0, width: 200, height: boxH, right: 200, bottom: boxH }); };
+  bindRect(box);
+  const observerOf = (b) => page.window.resizeObservers.findLast((o) => o.targets.includes(b));
+
+  // 1. Close via patch.
+  page.ws.deliver({ t: "patch", p: [{ op: "value", id: 3, value: 1 }] });
+  flushFrames(page);
+  const ro1 = observerOf(box);
+  assert.ok(ro1);
+  page.ws.deliver({ t: "patch", p: [{ op: "value", id: 3, value: 0 }] });
+  assert.equal(ro1.disconnected, true);
+  assert.equal(ro1.targets.length, 0);
+  // Stale callback after close does nothing and queues no frames.
+  boxH = 400;
+  ro1.cb([{ target: box }]);
+  assert.equal(page.frames.length, 0);
+
+  // 2. Dismiss via backdrop click.
+  page.ws.deliver({ t: "patch", p: [{ op: "value", id: 3, value: 1 }] });
+  flushFrames(page);
+  const ro2 = observerOf(box);
+  assert.ok(ro2 && ro2 !== ro1);
+  box.dispatchEvent({ type: "click", target: box, clientX: 900, clientY: 700 });
+  assert.equal(ro2.disconnected, true);
+
+  // 3. Transition from placed dialog to centered (non-placed) dialog.
+  page.ws.deliver({ t: "patch", p: [{ op: "value", id: 3, value: 1 }] });
+  flushFrames(page);
+  const ro3 = observerOf(box);
+  assert.ok(ro3);
+  page.ws.deliver({ t: "patch", p: [{ op: "config", id: 3, config: "dialog side=trailing" }] });
+  assert.equal(ro3.disconnected, true);
+  assert.equal(box.dataset.prismPlaced, undefined);
+
+  // 4. Re-enable placed, then replace box element (dialog -> popover -> sheet).
+  page.ws.deliver({ t: "patch", p: [{ op: "config", id: 3, config: "dialog side=trailing placed" }] });
+  flushFrames(page);
+  const ro4 = observerOf(box);
+  assert.ok(ro4);
+  page.ws.deliver({ t: "patch", p: [{ op: "config", id: 3, config: "popover side=trailing" }] });
+  assert.equal(ro4.disconnected, true, "old dialog observer disconnected on element replacement");
+  box = ov.firstChild;
+  bindRect(box);
+  const ro5 = observerOf(box);
+  assert.ok(ro5 && ro5 !== ro4, "new popover box is observed");
+  page.ws.deliver({ t: "patch", p: [{ op: "config", id: 3, config: "sheet" }] });
+  assert.equal(ro5.disconnected, true, "disconnected when switching to sheet");
+
+  // 5. Destroy disconnects active observer.
+  page.ws.deliver({ t: "patch", p: [{ op: "config", id: 3, config: "dialog side=trailing placed" }] });
+  box = ov.firstChild;
+  bindRect(box);
+  flushFrames(page);
+  const ro6 = observerOf(box);
+  assert.ok(ro6);
+  page.ws.deliver({ t: "patch", p: [{ op: "destroy", id: 3 }] });
+  assert.equal(ro6.disconnected, true);
+
+  // 6. Session reset disconnects all active observers.
+  page.ws.deliver({ t: "reset", p: [
+    { op: "create", id: 2, kind: "view" },
+    { op: "create", id: 3, kind: "overlay" },
+    { op: "config", id: 3, config: "dialog side=trailing placed" },
+    { op: "value", id: 3, value: 1 },
+    { op: "children", id: 2, children: [3] },
+    ...root([2]),
+  ] });
+  placed(page.node(2));
+  const ro7 = observerOf(page.node(3).firstChild);
+  assert.ok(ro7);
+  page.ws.deliver({ t: "reset", p: [...root([])] });
+  assert.equal(ro7.disconnected, true);
+});
+
+test("placed overlay ResizeObserver coalesces, skips unchanged sizes and breaks oscillation loops (#350)", () => {
+  const page = live([
+    { op: "create", id: 2, kind: "view" },
+    { op: "create", id: 3, kind: "overlay" },
+    { op: "config", id: 3, config: "dialog side=leading align=start placed size=320x0" },
+    { op: "children", id: 2, children: [3] },
+    ...root([2]),
+  ]);
+  page.window.innerWidth = 1280;
+  page.window.innerHeight = 900;
+  const anchor = page.node(2);
+  anchor.getBoundingClientRect = () => ({ left: 500, top: 700, width: 200, height: 40, right: 700, bottom: 740 });
+  const box = page.node(3).firstChild;
+  let boxW = 320, boxH = 170;
+  let reads = 0;
+  box.getBoundingClientRect = () => {
+    reads++;
+    return { left: 0, top: 0, width: boxW, height: boxH, right: boxW, bottom: boxH };
+  };
+  page.ws.deliver({ t: "patch", p: [{ op: "value", id: 3, value: 1 }] });
+  flushFrames(page);
+  const ro = page.window.resizeObservers.find((o) => o.targets.includes(box));
+
+  // Unchanged initial notification queues no frame.
+  ro.cb([{ target: box }]);
+  assert.equal(page.frames.length, 0);
+
+  // Burst of notifications coalesces into one animation frame.
+  boxH = 400;
+  ro.cb([{ target: box }]);
+  boxH = 570;
+  ro.cb([{ target: box }]);
+  ro.cb([{ target: box }]);
+  assert.equal(page.frames.length, 1, "coalesced into one rAF");
+  flushFrames(page);
+  assert.equal(box.style.top, "322px");
+  flushFrames(page); // idle frame clears chain
+
+  // Ping-pong oscillation (each placement flips the box's own size A <-> B)
+  // terminates cleanly without scheduling forever.
+  let placements = 0;
+  let lastTop = box.style.top;
+  boxH = 200;
+  ro.cb([{ target: box }]);
+  for (let i = 0; i < 12 && page.frames.length; i++) {
+    const hadPlace = box.style.top;
+    flushFrames(page);
+    if (box.style.top !== lastTop) {
+      placements++;
+      lastTop = box.style.top;
+      // Simulate layout feedback: moving top flips boxH back to the other size.
+      boxH = boxH === 200 ? 500 : 200;
+      ro.cb([{ target: box }]);
+    } else if (hadPlace === lastTop && page.frames.length === 0) {
+      break;
+    }
+  }
+  assert.ok(placements <= 2, `ping-pong loop terminated quickly (saw ${placements} placements)`);
+  assert.equal(page.frames.length, 0, "no runaway frames left scheduled");
+  // After settling, a later genuine resize still places the dialog.
+  boxH = 600;
+  ro.cb([{ target: box }]);
+  assert.equal(page.frames.length, 1);
+  flushFrames(page);
+  assert.equal(box.style.top, "292px");
+
+  // Synchronous re-entry from inside placement is ignored cleanly.
+  const origRect = box.getBoundingClientRect;
+  let reentered = false;
+  box.getBoundingClientRect = () => {
+    if (!reentered) {
+      reentered = true;
+      boxH = 450;
+      ro.cb([{ target: box }]);
+    }
+    return origRect();
+  };
+  boxH = 420;
+  ro.cb([{ target: box }]);
+  flushFrames(page);
+  assert.equal(reentered, true);
+  assert.ok(reads > 0);
+});
+
+test("placed overlays still work when ResizeObserver is unavailable (#350)", () => {
+  const page = boot({ resizeObserver: false });
+  page.ws.open();
+  page.ws.deliver({ t: "reset", p: [
+    { op: "create", id: 2, kind: "view" },
+    { op: "create", id: 3, kind: "overlay" },
+    { op: "config", id: 3, config: "dialog side=trailing align=start placed size=320x0" },
+    { op: "children", id: 2, children: [3] },
+    ...root([2]),
+  ] });
+  placed(page.node(2));
+  const box = page.node(3).firstChild;
+  box.getBoundingClientRect = () => ({ left: 0, top: 0, width: 320, height: 200, right: 320, bottom: 200 });
+  page.ws.deliver({ t: "patch", p: [{ op: "value", id: 3, value: 1 }] });
+  flushFrames(page);
+  assert.equal(box.dataset.prismPlaced, "1");
+  assert.equal(box.style.left, "258px");
+  assert.equal(box.style.top, "20px");
+  page.ws.deliver({ t: "patch", p: [{ op: "value", id: 3, value: 0 }] });
+  page.ws.deliver({ t: "patch", p: [{ op: "destroy", id: 3 }] });
+});
+
 test("an overlay inserted already open is shown (#70)", () => {
   const page = live([...root([])]);
   // A menu that appears with its parent, open, in one patch.
