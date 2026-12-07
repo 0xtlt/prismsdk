@@ -7,6 +7,22 @@ bumps the minor version). Every crate of the workspace shares one version.
 
 ## Unreleased
 
+## 0.7.3 (2026-12-07)
+
+Web fix: placed dialogs and popovers now stay inside the viewport when
+their content or anchor resizes after opening (#350). No breaking change.
+
+### Fixed
+
+- Web: observe open placed overlay boxes (placed dialogs and popovers) and
+  their anchors with `ResizeObserver` and re-run `placeOverlay` on the next
+  animation frame when their size changes, so growing nested content stays
+  clamped or flipped inside the viewport instead of overflowing past it
+  (#350, #351). Coalesces notifications on `requestAnimationFrame`, skips
+  unchanged dimensions, breaks size-oscillation loops, and cleans up
+  observers and pending frames on close, dismiss, mode switch, element
+  replacement, destroy, and session reset.
+
 ## 0.7.2 (2026-12-04)
 
 Three Android fixes: apps using Firebase Cloud Messaging (or Play Billing)
