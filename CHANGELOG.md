@@ -7,20 +7,27 @@ bumps the minor version). Every crate of the workspace shares one version.
 
 ## Unreleased
 
+## 0.7.4 (2026-12-11)
+
+Desktop windows can now be given a minimum and a maximum size:
+`Application::min_size` and `Application::max_size` limit how far the user
+can resize the window on macOS, Windows and Linux (#352). No breaking
+change.
+
 ### Added
 
 - Desktop: `Application::min_size(width, height)` and
   `Application::max_size(width, height)` limit how small and how large the
-  user can make the window, in points of its content like `size` (#352).
-  macOS sets the window's `contentMinSize` / `contentMaxSize`; Windows
-  answers `WM_GETMINMAXINFO` (`ptMinTrackSize`, `ptMaxTrackSize` and the
-  maximized size) at the window's DPI, around its measured frame, so the
-  limits hold with a custom chrome too; Linux sets the GTK window's size
-  request (GTK 4 has no maximum window size: only the size at startup
-  stays under `max_size` there). The size at startup is kept within them. A
-  dimension that is not a positive, finite number leaves its axis free,
-  and the minimum wins over a smaller maximum. iOS, Android, watchOS and
-  the web ignore them. `AppConfig` gains `min_size`, `max_size`,
+  user can make the window, in points of its content like `size`
+  (#352, #353). macOS sets the window's `contentMinSize` / `contentMaxSize`;
+  Windows answers `WM_GETMINMAXINFO` (`ptMinTrackSize` and `ptMaxTrackSize`,
+  which also bound a maximized window) at the window's DPI, around its
+  measured frame, so the limits hold with a custom chrome too; Linux sets
+  the GTK window's size request (GTK 4 has no maximum window size: only the
+  size at startup stays under `max_size` there). The size at startup is kept
+  within them. A dimension that is not a positive, finite number leaves its
+  axis free, and the minimum wins over a smaller maximum. iOS, Android,
+  watchOS and the web ignore them. `AppConfig` gains `min_size`, `max_size`,
   `window_limits()` and `initial_window_size()`; `prism_core::WindowLimits`
   holds the resolved limits.
 
