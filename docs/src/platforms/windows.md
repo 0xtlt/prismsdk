@@ -320,7 +320,9 @@ kinds and services come next (see [Not yet](#not-yet)).
   paint (`PRISM_NO_MICA=1` turns it off).
 - **Windows and DPI:** per-monitor DPI v2 (XAML scales by itself; a move
   to a monitor of another DPI resizes the window to keep its size in
-  DIPs), resizing, a minimum size, the title (`cx.set_title`), a
+  DIPs), resizing within the app's `min_size` and `max_size` (320 × 240
+  DIPs at least by default; `WM_GETMINMAXINFO`, at the window's DPI and
+  around its frame, maximizing included), the title (`cx.set_title`), a
   confirmation on close with unsaved changes (the app's translated
   question, a `ContentDialog` like its alerts). The lifecycle
   (`cx.on_lifecycle`) follows the window: active while it is the active

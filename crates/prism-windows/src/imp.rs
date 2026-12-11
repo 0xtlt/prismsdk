@@ -52,6 +52,9 @@ thread_local! {
     static QUEUE: RefCell<VecDeque<UiEvent>> = const { RefCell::new(VecDeque::new()) };
     static DEFERRED: RefCell<Vec<Deferred>> = const { RefCell::new(Vec::new()) };
     static MAIN: Cell<isize> = const { Cell::new(0) };
+    /// The content's smallest and largest sizes (`Application::min_size`,
+    /// `max_size`), from before the window is made: it asks for them first.
+    static LIMITS: Cell<prism_core::WindowLimits> = const { Cell::new(prism_core::WindowLimits::NONE) };
     /// Closing asks first (#158).
     static UNSAVED: Cell<bool> = const { Cell::new(false) };
     /// The text each field was last given or reported: `TextChanged`
@@ -649,6 +652,36 @@ pub fn memory_counters() -> windows::Win32::System::ProcessStatus::PROCESS_MEMOR
     m
 }
 
+/// Window `h`'s frame in pixels, across and down: what its borders, title
+/// bar and menu bar add to its client area. Measured once the window has a
+/// client area (a custom chrome's reaches the top edge: no title bar to
+/// add), else a standard window's frame at the monitor's DPI (while it is
+/// being made, or minimized).
+fn frame_size(h: HWND) -> (i32, i32) {
+    unsafe {
+        let (mut window, mut client) = (RECT::default(), RECT::default());
+        if GetWindowRect(h, &mut window).is_ok()
+            && GetClientRect(h, &mut client).is_ok()
+            && client.right > 0
+            && client.bottom > 0
+        {
+            return (
+                (window.right - window.left) - client.right,
+                (window.bottom - window.top) - client.bottom,
+            );
+        }
+        let mut r = RECT::default();
+        let _ = AdjustWindowRectExForDpi(
+            &mut r,
+            WS_OVERLAPPEDWINDOW,
+            false,
+            WINDOW_EX_STYLE(0),
+            GetDpiForWindow(h).max(96),
+        );
+        (r.right - r.left, r.bottom - r.top)
+    }
+}
+
 unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     unsafe {
         match msg {
@@ -727,25 +760,25 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 LRESULT(0)
             }
             WM_GETMINMAXINFO => {
+                // The content's limits (DIPs, at the app's scale) around
+                // the window's frame (#352).
                 let info = &mut *(lp.0 as *mut MINMAXINFO);
-                let dpi = system::window_dpi(h);
-                let mut r = RECT {
-                    left: 0,
-                    top: 0,
-                    right: (320. * dpi as f32 / 96.) as i32,
-                    bottom: (240. * dpi as f32 / 96.) as i32,
-                };
-                let _ = AdjustWindowRectExForDpi(
-                    &mut r,
-                    WS_OVERLAPPEDWINDOW,
-                    false,
-                    WINDOW_EX_STYLE(0),
-                    GetDpiForWindow(h).max(96),
-                );
+                let scale = system::window_dpi(h) as f32 / 96.;
+                let track = crate::limits::track(LIMITS.get(), scale, frame_size(h));
                 info.ptMinTrackSize = POINT {
-                    x: r.right - r.left,
-                    y: r.bottom - r.top,
+                    x: track.min.0,
+                    y: track.min.1,
                 };
+                // Leave `ptMaxSize` untouched so Windows keeps fitting a
+                // maximized window to the current monitor's work area (minus
+                // the taskbar); `DefWindowProc` still clamps the maximized
+                // size to `ptMaxTrackSize`.
+                if let Some(max_w) = track.max.0 {
+                    info.ptMaxTrackSize.x = info.ptMaxTrackSize.x.min(max_w);
+                }
+                if let Some(max_h) = track.max.1 {
+                    info.ptMaxTrackSize.y = info.ptMaxTrackSize.y.min(max_h);
+                }
                 LRESULT(0)
             }
             WM_ACTIVATE => {
@@ -951,12 +984,13 @@ pub fn run(config: AppConfig, init: AppInit) {
             ..Default::default()
         };
         RegisterClassExW(&wc);
-        let (width, height) = env("PRISM_WINDOW")
-            .and_then(|s| {
-                let (w, h) = s.split_once('x')?;
-                Some((w.parse().ok()?, h.parse().ok()?))
-            })
-            .unwrap_or((config.width, config.height));
+        // Within the app's limits, which the window asks for from its
+        // creation on (`WM_GETMINMAXINFO`).
+        LIMITS.set(config.window_limits());
+        let (width, height) = config.initial_window_size(env("PRISM_WINDOW").and_then(|s| {
+            let (w, h) = s.split_once('x')?;
+            Some((w.parse().ok()?, h.parse().ok()?))
+        }));
         let title = wide(&config.title);
         let style = WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN;
         let main = CreateWindowExW(

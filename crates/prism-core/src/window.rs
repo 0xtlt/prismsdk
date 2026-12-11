@@ -143,6 +143,84 @@ impl WindowControls {
     }
 }
 
+// --- Window size limits (#352) ---
+
+/// How small and how large the user can make the desktop window
+/// (`Application::min_size`, `Application::max_size`), in points of the
+/// area [`AppConfig::width`](crate::AppConfig::width) and
+/// [`height`](crate::AppConfig::height) size: the window's content, as
+/// [`AppConfig::window_limits`](crate::AppConfig::window_limits) resolves
+/// them.
+///
+/// Each axis is limited on its own: a minimum of `0` and a maximum of
+/// `f32::INFINITY` leave it free. The minimum wins over a smaller maximum
+/// (as CSS's `min-width` over `max-width`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WindowLimits {
+    /// The smallest width and height, `0` on an axis without a minimum.
+    pub min: (f32, f32),
+    /// The largest width and height, `f32::INFINITY` on an axis without a
+    /// maximum. Never under [`min`](Self::min).
+    pub max: (f32, f32),
+}
+
+impl WindowLimits {
+    /// No limit on either axis.
+    pub const NONE: WindowLimits = WindowLimits {
+        min: (0., 0.),
+        max: (f32::INFINITY, f32::INFINITY),
+    };
+
+    /// The limits of `min` and `max` (width, height) as the app gave them:
+    /// a dimension that is not a positive, finite number of points (`0`,
+    /// negative, NaN, infinite) leaves its axis free, and a maximum under
+    /// the minimum is raised to it.
+    ///
+    /// ```
+    /// # use prism_core::WindowLimits;
+    /// let limits = WindowLimits::new(Some((480., 0.)), Some((400., 900.)));
+    /// assert_eq!(limits.min, (480., 0.));
+    /// assert_eq!(limits.max, (480., 900.));
+    /// assert_eq!(limits.clamp((1280., 1000.)), (480., 900.));
+    /// ```
+    pub fn new(min: Option<(f32, f32)>, max: Option<(f32, f32)>) -> Self {
+        let given = |v: f32| (v.is_finite() && v > 0.).then_some(v);
+        let (min_w, min_h) = min.unwrap_or_default();
+        let min = (given(min_w).unwrap_or(0.), given(min_h).unwrap_or(0.));
+        let (max_w, max_h) = max.unwrap_or((f32::INFINITY, f32::INFINITY));
+        let max = (
+            given(max_w).map_or(f32::INFINITY, |v| v.max(min.0)),
+            given(max_h).map_or(f32::INFINITY, |v| v.max(min.1)),
+        );
+        WindowLimits { min, max }
+    }
+
+    /// The window has a minimum on some axis.
+    pub fn has_min(&self) -> bool {
+        self.min.0 > 0. || self.min.1 > 0.
+    }
+
+    /// The window has a maximum on some axis.
+    pub fn has_max(&self) -> bool {
+        self.max.0.is_finite() || self.max.1.is_finite()
+    }
+
+    /// `size` (width, height) kept within the limits: the window's size at
+    /// startup.
+    pub fn clamp(&self, size: (f32, f32)) -> (f32, f32) {
+        (
+            size.0.max(self.min.0).min(self.max.0),
+            size.1.max(self.min.1).min(self.max.1),
+        )
+    }
+}
+
+impl Default for WindowLimits {
+    fn default() -> Self {
+        Self::NONE
+    }
+}
+
 impl App {
     /// Width and height of the area the root screen lays out in: the window
     /// minus what the system's bars, cutouts and side bars cover (see

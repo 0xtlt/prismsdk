@@ -76,6 +76,8 @@ pub fn run() {
     let app = Application::new()
         .title("Prism")
         .size(460., 720.)
+        // Desktop: the tabs and the counter's row stay whole (#352).
+        .min_size(360., 480.)
         .assets(concat!(env!("CARGO_MANIFEST_DIR"), "/assets"))
         .window_chrome(window_chrome())
         .web_head();

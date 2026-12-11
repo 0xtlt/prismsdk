@@ -7,6 +7,23 @@ bumps the minor version). Every crate of the workspace shares one version.
 
 ## Unreleased
 
+### Added
+
+- Desktop: `Application::min_size(width, height)` and
+  `Application::max_size(width, height)` limit how small and how large the
+  user can make the window, in points of its content like `size` (#352).
+  macOS sets the window's `contentMinSize` / `contentMaxSize`; Windows
+  answers `WM_GETMINMAXINFO` (`ptMinTrackSize`, `ptMaxTrackSize` and the
+  maximized size) at the window's DPI, around its measured frame, so the
+  limits hold with a custom chrome too; Linux sets the GTK window's size
+  request (GTK 4 has no maximum window size: only the size at startup
+  stays under `max_size` there). The size at startup is kept within them. A
+  dimension that is not a positive, finite number leaves its axis free,
+  and the minimum wins over a smaller maximum. iOS, Android, watchOS and
+  the web ignore them. `AppConfig` gains `min_size`, `max_size`,
+  `window_limits()` and `initial_window_size()`; `prism_core::WindowLimits`
+  holds the resolved limits.
+
 ## 0.7.3 (2026-12-07)
 
 Web fix: placed dialogs and popovers now stay inside the viewport when

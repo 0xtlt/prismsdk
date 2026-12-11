@@ -5822,6 +5822,7 @@ pub fn run(config: AppConfig, init: AppInit) {
     window.setTitle(&NSString::from_str(&config.title));
     window.setContentView(Some(&root));
     crate::chrome::setup(&window, config.window_chrome);
+    set_size_limits(&window, config.window_limits());
     window.setDelegate(Some(ProtocolObject::from_ref(&*target)));
     observe_focus(&window, &target);
     window.center();
@@ -7387,15 +7388,35 @@ fn env_appearance() -> Option<Retained<objc2_app_kit::NSAppearance>> {
     objc2_app_kit::NSAppearance::appearanceNamed(name)
 }
 
-/// The configured window size; `PRISM_WINDOW=1200x800` overrides it.
+/// The configured window size (`PRISM_WINDOW=1200x800` overrides it),
+/// within the window's limits (`Application::min_size`, `max_size`).
 fn window_size(config: &AppConfig) -> (f32, f32) {
-    std::env::var("PRISM_WINDOW")
-        .ok()
-        .and_then(|s| {
-            let (w, h) = s.split_once('x')?;
-            Some((w.trim().parse().ok()?, h.trim().parse().ok()?))
-        })
-        .unwrap_or((config.width, config.height))
+    config.initial_window_size(std::env::var("PRISM_WINDOW").ok().and_then(|s| {
+        let (w, h) = s.split_once('x')?;
+        Some((w.trim().parse().ok()?, h.trim().parse().ok()?))
+    }))
+}
+
+/// The main window's size limits (#352): its content's smallest and
+/// largest sizes (`contentMinSize`, `contentMaxSize`), in points like the
+/// content rectangle the window is made with, so they hold with a custom
+/// chrome's full-size content view too. Left to AppKit without limits.
+fn set_size_limits(window: &NSWindow, limits: prism_core::WindowLimits) {
+    if limits.has_min() {
+        let (w, h) = limits.min;
+        window.setContentMinSize(NSSize::new(w as f64, h as f64));
+    }
+    if limits.has_max() {
+        // AppKit's "no maximum" is FLT_MAX.
+        let side = |v: f32| {
+            if v.is_finite() {
+                v as f64
+            } else {
+                f32::MAX as f64
+            }
+        };
+        window.setContentMaxSize(NSSize::new(side(limits.max.0), side(limits.max.1)));
+    }
 }
 
 #[cfg(test)]

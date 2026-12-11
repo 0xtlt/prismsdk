@@ -30,3 +30,29 @@ bar up there, that bar is the title bar and the app draws none. Other
 platforms ignore them. See
 [macOS › Custom window chrome](../platforms/macos.md#custom-window-chrome) and
 [Windows › Custom window chrome](../platforms/windows.md#custom-window-chrome).
+
+## Desktop window size
+
+```rust
+Application::new()
+    .size(1280., 820.)        // the window's content at startup, in points
+    .min_size(480., 320.)     // the user cannot make it smaller…
+    .max_size(1920., 1200.)   // …or larger
+    .run(|cx| cx.new_entity(|_| Notes::default()));
+```
+
+`min_size` keeps a layout that cannot hold under some size from being
+clipped: the window stops shrinking there. Both are in points of the
+window's content, as `size`, which they keep the first window within. A
+dimension that is not a positive, finite number (`0`, NaN, `f32::INFINITY`)
+leaves its axis free: `.min_size(480., 0.)` limits the width only. The
+minimum wins over a smaller maximum.
+
+| | `min_size` | `max_size` |
+|---|---|---|
+| macOS | `contentMinSize` | `contentMaxSize` (zoom included) |
+| Windows | `ptMinTrackSize` (`WM_GETMINMAXINFO`) at the window's DPI, frame included; 320 × 240 without one | `ptMaxTrackSize` and the maximized size |
+| Linux | the GTK window's size request | the size at startup only (GTK 4 has no maximum window size) |
+
+iOS, Android, watchOS and the web ignore them: the system or the browser
+sizes the app.

@@ -254,10 +254,63 @@ impl Application {
         self
     }
 
-    /// Initial window size in points (desktop only).
+    /// Initial window size in points (desktop only), kept within
+    /// [`min_size`](Self::min_size) and [`max_size`](Self::max_size).
     pub fn size(mut self, width: f32, height: f32) -> Self {
         self.config.width = width;
         self.config.height = height;
+        self
+    }
+
+    /// The smallest the user can make the window, in points, as
+    /// [`size`](Self::size) (desktop only: macOS, Windows, Linux; ignored
+    /// elsewhere). For a layout that cannot hold under some size: the
+    /// window stops shrinking there.
+    ///
+    /// A dimension that is not a positive, finite number (`0`, negative,
+    /// NaN) sets no minimum on its axis: `.min_size(480., 0.)` limits the
+    /// width only. Without one, Windows keeps its own (320 × 240 points)
+    /// and macOS and Linux theirs.
+    ///
+    /// ```ignore
+    /// Application::new()
+    ///     .size(1280., 820.)
+    ///     .min_size(480., 320.)
+    ///     .run(|cx| cx.new_entity(|_| Notes::default()));
+    /// ```
+    ///
+    /// macOS: the window's `contentMinSize`. Windows: `ptMinTrackSize`
+    /// (`WM_GETMINMAXINFO`), at the window's DPI, with its frame. Linux:
+    /// the GTK window's size request.
+    pub fn min_size(mut self, width: f32, height: f32) -> Self {
+        self.config.min_size = Some((width, height));
+        self
+    }
+
+    /// The largest the user can make the window, in points, as
+    /// [`size`](Self::size) (macOS and Windows; ignored on mobile and the
+    /// web). Zooming or maximizing the window stops there too. Linux keeps
+    /// only the window's size at startup under it: GTK 4 has no maximum
+    /// window size.
+    ///
+    /// A dimension that is not a positive, finite number (`0`, negative,
+    /// NaN, `f32::INFINITY`) sets no maximum on its axis:
+    /// `.max_size(f32::INFINITY, 900.)` limits the height only. Under
+    /// [`min_size`](Self::min_size), it is raised to it: the minimum wins.
+    ///
+    /// ```ignore
+    /// Application::new()
+    ///     .size(420., 640.)
+    ///     .min_size(360., 480.)
+    ///     .max_size(560., 960.)
+    ///     .run(|cx| cx.new_entity(|_| Calculator::default()));
+    /// ```
+    ///
+    /// macOS: the window's `contentMaxSize`. Windows: `ptMaxTrackSize` and
+    /// the maximized size (`WM_GETMINMAXINFO`), at the window's DPI, with
+    /// its frame.
+    pub fn max_size(mut self, width: f32, height: f32) -> Self {
+        self.config.max_size = Some((width, height));
         self
     }
 
@@ -713,5 +766,42 @@ mod tests {
                 .window_chrome,
             custom
         );
+    }
+
+    #[test]
+    fn window_size_limits_are_passed_to_the_backend() {
+        let config = Application::new().config;
+        assert_eq!((config.min_size, config.max_size), (None, None));
+        assert_eq!(config.window_limits(), WindowLimits::NONE);
+
+        let config = Application::new()
+            .size(1280., 820.)
+            .min_size(480., 320.)
+            .max_size(1920., 1200.)
+            .config;
+        assert_eq!(config.min_size, Some((480., 320.)));
+        assert_eq!(config.max_size, Some((1920., 1200.)));
+        let limits = config.window_limits();
+        assert_eq!(limits.min, (480., 320.));
+        assert_eq!(limits.max, (1920., 1200.));
+        assert_eq!(config.initial_window_size(None), (1280., 820.));
+    }
+
+    #[test]
+    fn the_initial_size_is_kept_within_the_limits() {
+        let config = Application::new()
+            .size(300., 2000.)
+            .min_size(480., 320.)
+            .max_size(1920., 1200.)
+            .config;
+        assert_eq!(config.initial_window_size(None), (480., 1200.));
+        // A development override (`PRISM_WINDOW`) too.
+        assert_eq!(config.initial_window_size(Some((100., 100.))), (480., 320.));
+        // The last call wins, as for `size`.
+        let config = Application::new()
+            .min_size(480., 320.)
+            .min_size(200., 100.)
+            .config;
+        assert_eq!(config.window_limits().min, (200., 100.));
     }
 }

@@ -4669,6 +4669,80 @@ fn layout_builders_set_their_fields() {
     );
 }
 
+// --- Window size limits (#352) -----------------------------------------------
+
+#[test]
+fn the_window_has_no_size_limits_by_default() {
+    let config = crate::AppConfig::default();
+    assert_eq!((config.min_size, config.max_size), (None, None));
+    let limits = config.window_limits();
+    assert_eq!(limits, crate::WindowLimits::NONE);
+    assert_eq!(limits, crate::WindowLimits::default());
+    assert!(!limits.has_min() && !limits.has_max());
+    assert_eq!(limits.clamp((1., 1e9)), (1., 1e9));
+    assert_eq!(config.initial_window_size(None), (480., 640.));
+}
+
+#[test]
+fn window_size_limits_keep_what_the_app_gave() {
+    let limits = crate::WindowLimits::new(Some((480., 320.)), Some((1920., 1200.)));
+    assert_eq!(limits.min, (480., 320.));
+    assert_eq!(limits.max, (1920., 1200.));
+    assert!(limits.has_min() && limits.has_max());
+    assert_eq!(limits.clamp((300., 2000.)), (480., 1200.));
+    assert_eq!(limits.clamp((800., 600.)), (800., 600.));
+    // A minimum without a maximum, and the other way round.
+    let min = crate::WindowLimits::new(Some((480., 320.)), None);
+    assert_eq!(min.max, (f32::INFINITY, f32::INFINITY));
+    assert!(min.has_min() && !min.has_max());
+    let max = crate::WindowLimits::new(None, Some((800., 600.)));
+    assert_eq!(max.min, (0., 0.));
+    assert!(!max.has_min() && max.has_max());
+    assert_eq!(max.clamp((1280., 400.)), (800., 400.));
+}
+
+#[test]
+fn window_size_limits_leave_an_axis_free_for_a_dimension_that_is_not_a_size() {
+    // `0`, negative, NaN and infinite: no limit on that axis only.
+    for v in [0., -10., f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        let limits = crate::WindowLimits::new(Some((480., v)), Some((v, 900.)));
+        assert_eq!(limits.min, (480., 0.), "min height {v}");
+        assert_eq!(limits.max, (f32::INFINITY, 900.), "max width {v}");
+        assert!(limits.has_min() && limits.has_max());
+    }
+    let none = crate::WindowLimits::new(Some((0., f32::NAN)), Some((-1., f32::INFINITY)));
+    assert_eq!(none, crate::WindowLimits::NONE);
+    assert!(!none.has_min() && !none.has_max());
+}
+
+#[test]
+fn the_window_minimum_wins_over_a_smaller_maximum() {
+    let limits = crate::WindowLimits::new(Some((480., 320.)), Some((400., 900.)));
+    assert_eq!(limits.min, (480., 320.));
+    assert_eq!(limits.max, (480., 900.));
+    assert_eq!(limits.clamp((1000., 100.)), (480., 320.));
+    // Equal: a window of one size on that axis.
+    let fixed = crate::WindowLimits::new(Some((480., 320.)), Some((480., 320.)));
+    assert_eq!(fixed.clamp((1280., 820.)), (480., 320.));
+}
+
+#[test]
+fn the_initial_window_size_is_kept_within_the_limits() {
+    let config = crate::AppConfig {
+        width: 1280.,
+        height: 820.,
+        min_size: Some((480., 900.)),
+        max_size: Some((1024., 0.)),
+        ..Default::default()
+    };
+    assert_eq!(config.initial_window_size(None), (1024., 900.));
+    // `PRISM_WINDOW` and the like go through the limits too.
+    assert_eq!(
+        config.initial_window_size(Some((200., 2000.))),
+        (480., 2000.)
+    );
+}
+
 // --- Custom window chrome (#67) ---------------------------------------------
 
 #[test]
