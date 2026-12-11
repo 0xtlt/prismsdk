@@ -769,15 +769,15 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     x: track.min.0,
                     y: track.min.1,
                 };
-                // Maximized too, not only resized, the window stays under
-                // the maximum (at the top left of the screen's work area).
+                // Leave `ptMaxSize` untouched so Windows keeps fitting a
+                // maximized window to the current monitor's work area (minus
+                // the taskbar); `DefWindowProc` still clamps the maximized
+                // size to `ptMaxTrackSize`.
                 if let Some(max_w) = track.max.0 {
                     info.ptMaxTrackSize.x = info.ptMaxTrackSize.x.min(max_w);
-                    info.ptMaxSize.x = info.ptMaxSize.x.min(max_w);
                 }
                 if let Some(max_h) = track.max.1 {
                     info.ptMaxTrackSize.y = info.ptMaxTrackSize.y.min(max_h);
-                    info.ptMaxSize.y = info.ptMaxSize.y.min(max_h);
                 }
                 LRESULT(0)
             }
