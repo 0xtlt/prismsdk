@@ -82,7 +82,7 @@
 //! | `fonts`, `faces` | bundled and run-time fonts, a family's files |
 //! | `shell` | the services' hidden window: modal UI, timers, threads |
 //! | `system` | theme, accent, locale, DPI |
-//! | `scene`, `keys`, `fluent`, `paint`, `toast`, `accel`, `access`, `pinch`, `seal`, `passkey`, `device`, `clicks`, `lifecycle`, `cursors`, `chrome`, `dates`, `inputs`, `monitor`, `faces`, `underline`, `links` | pure helpers, tested on every host |
+//! | `scene`, `keys`, `fluent`, `paint`, `toast`, `accel`, `access`, `pinch`, `seal`, `passkey`, `device`, `clicks`, `lifecycle`, `cursors`, `chrome`, `dates`, `inputs`, `monitor`, `faces`, `underline`, `links`, `limits` | pure helpers, tested on every host |
 
 // Roles and states for UI Automation: no Win32, tested everywhere.
 mod access;
@@ -169,6 +169,8 @@ mod titlebar;
 mod keys;
 // The lifecycle phase from the window: no Win32, tested everywhere.
 mod lifecycle;
+// The window's smallest and largest sizes: no Win32, tested everywhere.
+mod limits;
 // The pointer's shape over views: no Win32, tested everywhere.
 mod cursors;
 // Custom window chrome's drag regions: no Win32, tested everywhere.

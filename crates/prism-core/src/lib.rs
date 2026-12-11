@@ -58,7 +58,7 @@ pub mod web_view;
 mod widget_links;
 mod window;
 pub use table::{CELL_PADDING, Column, Table, TableCell, TableRow, cell, column, row, table};
-pub use window::{WindowChrome, WindowControls};
+pub use window::{WindowChrome, WindowControls, WindowLimits};
 
 pub use a11y::{Accessibility, Accessible, Role, Tooltip};
 pub use animation::{Animations, Pose, Transform};
@@ -223,6 +223,35 @@ pub struct AppConfig {
     /// (`WindowChrome::Custom`, macOS and Windows). Ignored on the web,
     /// mobile and Linux.
     pub window_chrome: WindowChrome,
+    /// The smallest window the user can make, in points (width, height),
+    /// as [`width`](Self::width) and [`height`](Self::height): `None`, or
+    /// `0` on an axis, for none. Desktop only (macOS, Windows, Linux);
+    /// [`window_limits`](Self::window_limits) resolves it.
+    pub min_size: Option<(f32, f32)>,
+    /// The largest window the user can make, in points (width, height):
+    /// `None`, or `f32::INFINITY` on an axis, for none. macOS and Windows
+    /// (on Linux, the window's size at startup only: GTK 4 has no maximum
+    /// window size); [`window_limits`](Self::window_limits) resolves it.
+    pub max_size: Option<(f32, f32)>,
+}
+
+impl AppConfig {
+    /// The window's size limits ([`min_size`](Self::min_size),
+    /// [`max_size`](Self::max_size)), resolved: dimensions that are not
+    /// positive, finite numbers leave their axis free, and the minimum wins
+    /// over a smaller maximum.
+    pub fn window_limits(&self) -> WindowLimits {
+        WindowLimits::new(self.min_size, self.max_size)
+    }
+
+    /// The window's size at startup: `size` (a development override such
+    /// as `PRISM_WINDOW`), else the configured [`width`](Self::width) and
+    /// [`height`](Self::height), kept within
+    /// [`window_limits`](Self::window_limits).
+    pub fn initial_window_size(&self, size: Option<(f32, f32)>) -> (f32, f32) {
+        self.window_limits()
+            .clamp(size.unwrap_or((self.width, self.height)))
+    }
 }
 
 impl Default for AppConfig {
@@ -235,6 +264,8 @@ impl Default for AppConfig {
             assets: None,
             embedded_assets: EmbeddedAssets::new(),
             window_chrome: WindowChrome::Standard,
+            min_size: None,
+            max_size: None,
         }
     }
 }

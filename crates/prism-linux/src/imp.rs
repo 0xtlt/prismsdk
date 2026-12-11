@@ -4756,21 +4756,32 @@ pub fn run(config: AppConfig, init: AppInit) {
     app.run_with_args::<&str>(&[]);
 }
 
+/// The window's smallest size (#352): its size request, which GTK keeps
+/// the window from going under (`-1` on an axis without a minimum). GTK 4
+/// has no maximum window size: `max_size` is left out.
+fn set_size_limits(window: &gtk::ApplicationWindow, limits: prism_core::WindowLimits) {
+    if limits.has_min() {
+        let side = |v: f32| if v > 0. { v.ceil() as i32 } else { -1 };
+        window.set_size_request(side(limits.min.0), side(limits.min.1));
+    }
+}
+
 fn activate(app: &gtk::Application) {
     let (config, init) = APP.get().expect("prism-linux: run() was not called");
-    let (width, height) = std::env::var("PRISM_WINDOW")
-        .ok()
-        .and_then(|s| {
+    // Within the app's limits (`Application::min_size`, #352).
+    let (width, height) =
+        config.initial_window_size(std::env::var("PRISM_WINDOW").ok().and_then(|s| {
             let (w, h) = s.split_once('x')?;
             Some((w.parse().ok()?, h.parse().ok()?))
-        })
-        .unwrap_or((config.width as i32, config.height as i32));
+        }));
+    let (width, height) = (width as i32, height as i32);
     let window = gtk::ApplicationWindow::builder()
         .application(app)
         .title(&config.title)
         .default_width(width)
         .default_height(height)
         .build();
+    set_size_limits(&window, config.window_limits());
     let root = layout::container();
     window.set_child(Some(&root));
     // With unsaved changes, closing asks first (#158).
