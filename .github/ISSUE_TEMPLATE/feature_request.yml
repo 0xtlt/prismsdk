@@ -1,0 +1,74 @@
+name: Feature request
+description: Suggest an improvement or new capability.
+title: "[Feature]: "
+labels:
+  - enhancement
+  - needs-triage
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this form to suggest an improvement or new capability.
+        Search existing issues first and keep the request focused on one proposal.
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched existing issues and did not find a duplicate.
+          required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: Which part of the project does this affect?
+      options:
+        - prism-core / prism
+        - prism-ui
+        - prism-web
+        - prism-macos
+        - prism-ios / prism-watchos / prism-island
+        - prism-android
+        - prism-linux
+        - prism-windows
+        - prism-native
+        - prism-cli / prism-build / prism-apple-build
+        - prism-http / prism-db / prism-push
+        - prism-testing
+        - Build, CI, or release tooling
+        - Docs or examples
+        - Not sure
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What problem are you trying to solve, or what limitation are you hitting?
+      placeholder: Explain the platform API, component, or workflow that is currently missing or awkward.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: Describe the improvement or capability you would like to see, including how unsupported platforms should report capabilities.
+      placeholder: Describe the desired API, platform behavior, and fallback or capability reporting.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Have you considered other approaches or workarounds?
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Add any other context, platform references, or screenshots (drag and drop supported).
