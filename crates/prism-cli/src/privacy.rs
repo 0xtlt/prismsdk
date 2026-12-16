@@ -188,27 +188,26 @@ pub struct Privacy {
 
 impl Privacy {
     /// Reads `[privacy]`, `[privacy.apis]` and `[privacy.collected]` from
-    /// the parsed Prism.toml (`section.key` → value).
-    pub fn load(
-        config: &std::collections::HashMap<String, String>,
+    /// the typed manifest.
+    pub fn from_manifest(
+        manifest: Option<&crate::config::PrivacyManifest>,
         root: &Path,
         has_tracking_text: bool,
     ) -> Result<Self, String> {
-        let get = |k: &str| config.get(k).filter(|v| !v.is_empty()).cloned();
-        let tracking = match get("privacy.tracking").as_deref() {
-            None | Some("false") => false,
-            Some("true") => true,
-            Some(v) => {
-                return Err(format!(
-                    "Prism.toml [privacy] tracking: true or false, not {v:?}"
-                ));
-            }
+        let Some(m) = manifest else {
+            return Ok(Privacy {
+                manifest: Some(root.join("PrivacyInfo.xcprivacy")).filter(|p| p.is_file()),
+                ..Privacy::default()
+            });
         };
-        let tracking_domains = get("privacy.tracking_domains")
-            .map(|v| crate::config::parse_list(&v))
+        let tracking = m.tracking.unwrap_or(false);
+        let tracking_domains = m
+            .tracking_domains
+            .as_deref()
             .unwrap_or_default()
-            .into_iter()
-            .map(|d| domain(&d))
+            .iter()
+            .filter(|d| !d.trim().is_empty())
+            .map(|d| domain(d))
             .collect::<Result<Vec<_>, _>>()?;
         if tracking && tracking_domains.is_empty() {
             return Err("Prism.toml [privacy] tracking = true: list the domains that track in tracking_domains (Apple requires at least one)".into());
@@ -216,13 +215,9 @@ impl Privacy {
         if tracking && !has_tracking_text {
             return Err("Prism.toml [privacy] tracking = true: add `tracking = \"why\"` under [permissions] (NSUserTrackingUsageDescription, the App Tracking Transparency prompt)".into());
         }
-        let mut keys: Vec<&String> = config.keys().collect();
-        keys.sort();
         let mut apis = Vec::new();
-        let mut collected = Vec::new();
-        for key in keys {
-            let value = &config[key];
-            if let Some(name) = key.strip_prefix("privacy.apis.") {
+        if let Some(raw_apis) = &m.apis {
+            for (name, reasons) in raw_apis {
                 let (_, apple, approved) = API_CATEGORIES
                     .iter()
                     .find(|(n, ..)| *n == name)
@@ -232,7 +227,11 @@ impl Privacy {
                             API_CATEGORIES.map(|c| c.0).join(", ")
                         )
                     })?;
-                let reasons = crate::config::parse_list(value);
+                let reasons: Vec<String> = reasons
+                    .iter()
+                    .map(|r| r.trim().to_string())
+                    .filter(|r| !r.is_empty())
+                    .collect();
                 if reasons.is_empty() {
                     return Err(format!(
                         "Prism.toml [privacy.apis] {name}: give at least one reason ({})",
@@ -246,19 +245,17 @@ impl Privacy {
                     ));
                 }
                 apis.push((apple.to_string(), reasons));
-            } else if let Some(name) = key.strip_prefix("privacy.collected.") {
-                collected.push(collected_entry(name, value)?);
-            } else if let Some(name) = key.strip_prefix("privacy.")
-                && !matches!(name, "tracking" | "tracking_domains" | "manifest")
-            {
-                return Err(format!(
-                    "Prism.toml [privacy] {name}: unknown (tracking, tracking_domains, manifest; [privacy.apis], [privacy.collected])"
-                ));
             }
         }
-        let manifest = match get("privacy.manifest") {
-            Some(m) => {
-                let path = crate::resolve(root, &m);
+        let mut collected = Vec::new();
+        if let Some(raw_collected) = &m.collected {
+            for (name, words) in raw_collected {
+                collected.push(collected_entry(name, words)?);
+            }
+        }
+        let manifest_path = match m.manifest.as_deref().filter(|v| !v.is_empty()) {
+            Some(path_str) => {
+                let path = crate::resolve(root, path_str);
                 if !path.is_file() {
                     return Err(format!(
                         "Prism.toml [privacy] manifest: {} does not exist",
@@ -274,7 +271,7 @@ impl Privacy {
             tracking_domains,
             apis,
             collected,
-            manifest,
+            manifest: manifest_path,
         })
     }
 
@@ -297,7 +294,7 @@ impl Privacy {
 
 /// `email_address = ["app_functionality", "linked"]`: a data type, its
 /// purposes, and the flags `linked` and `tracking`.
-fn collected_entry(name: &str, value: &str) -> Result<Collected, String> {
+fn collected_entry(name: &str, words: &[String]) -> Result<Collected, String> {
     let (_, suffix) = DATA_TYPES.iter().find(|(n, _)| *n == name).ok_or_else(|| {
         format!(
             "Prism.toml [privacy.collected] {name}: not one of Apple's data types ({})",
@@ -310,8 +307,8 @@ fn collected_entry(name: &str, value: &str) -> Result<Collected, String> {
         tracking: false,
         purposes: Vec::new(),
     };
-    for word in crate::config::parse_list(value) {
-        match word.as_str() {
+    for word in words.iter().map(|w| w.trim()).filter(|w| !w.is_empty()) {
+        match word {
             "linked" => entry.linked = true,
             "tracking" => entry.tracking = true,
             w => {
@@ -356,11 +353,15 @@ fn domain(raw: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashMap;
 
     fn load(toml: &str, tracking_text: bool) -> Result<Privacy, String> {
-        let config: HashMap<String, String> = crate::config::parse(toml);
-        Privacy::load(&config, Path::new("/nonexistent"), tracking_text)
+        let manifest: crate::config::Manifest =
+            toml::from_str(toml).map_err(|e| format!("Prism.toml: {e}"))?;
+        Privacy::from_manifest(
+            manifest.privacy.as_ref(),
+            Path::new("/nonexistent"),
+            tracking_text,
+        )
     }
 
     #[test]
@@ -417,7 +418,7 @@ mod tests {
     #[test]
     fn refuses_what_apple_would() {
         for (toml, says) in [
-            ("[privacy]\ntracking = yes\n", "true or false"),
+            ("[privacy]\ntracking = \"yes\"\n", "boolean"),
             ("[privacy]\ntracking = true\n", "tracking_domains"),
             (
                 "[privacy]\ntracking = true\ntracking_domains = [\"a.com\"]\n",

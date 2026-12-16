@@ -8,6 +8,8 @@ prism new <name> [--prism <path>]       Create a project
 prism run <target> [options]            Build and run
 prism dev <target> [options]            Run, rebuild and restart on save (keeps the screen)
 prism build <target> [options]          Build release artifacts
+prism publish <target> [options]        Upload a store build (or notarize, macOS --direct)
+prism config [--flavor <name>]          Print the resolved, validated Prism.toml
 prism devices                           List simulators, emulators and devices
 ```
 
@@ -16,6 +18,7 @@ Targets: `web`, `macos`, `ios`, `tvos`, `watchos`, `visionos`, `android`,
 
 | Option | |
 |---|---|
+| `--flavor <name>` | build flavor from `[flavor.<name>]` in `Prism.toml` (fallback: `PRISM_FLAVOR`; independent of `--release`) |
 | `--device <name\|udid>` | iOS: a real iPhone or iPad (signed with your team); Android: an `adb` serial (`emulator-5554`, a phone) |
 | `--sim <name\|udid>` | iOS, tvOS, watchOS, visionOS: a simulator |
 | `--release` | optimized build (`prism build` always is) |
@@ -99,22 +102,71 @@ deployment_target = "13.0"
 publisher = "Example Ltd"     # the executable's CompanyName (default: Cargo.toml's first author)
 
 [network]
-allow_http = ["preview.localhost"]  # plain-HTTP hosts and their subdomains, on one line
+allow_http = ["preview.localhost"]  # plain-HTTP hosts and their subdomains
 allow_http_dev = ["192.168.1.20"]   # the same, in development builds only
 
 [web]
-islands = ["islands/chart"]   # WASM island crates, on one line (see Islands)
+islands = ["islands/chart"]   # WASM island crates (see Islands)
 island_budget_kb = 40         # gzip per island: `prism build web` fails above it
+
+[env]                         # public compile-time config (read via env! / option_env!)
+API_URL = "http://localhost:8080"
+
+[flavor.prod]                 # overrides base config recursively; arrays replace
+push.apns_environment = "production"
+network.allow_http_dev = []
+
+[flavor.prod.env]
+API_URL = "https://api.example.com"
 ```
 
 Every platform section (`[ios]`, `[macos]`, `[android]`, `[linux]`, `[windows]`,
 `[tvos]`, `[watchos]`, `[visionos]`) accepts an optional `bundle_id` that
 overrides `[app] bundle_id` for that platform (falling back to `[app] bundle_id`
-when unset or empty). `[android]` also accepts `package` as an alias for
-`bundle_id` (set only one of the two); Android identifiers must be at most 223
-bytes, use dot-separated segments starting with an ASCII letter followed by
-letters, digits or `_`, and must not use Java reserved keywords or `true` /
-`false` / `null` as segments.
+when unset or empty). `[ios] bundle_id` applies only to iOS/iPadOS and does not
+carry over to `tvos`, `watchos`, or `visionos` (each has its own section).
+`[android]` also accepts `package` as an alias for `bundle_id` (set only one of
+the two); Android identifiers must be at most 223 bytes, use dot-separated
+segments starting with an ASCII letter followed by letters, digits or `_`, and
+must not use Java reserved keywords or `true` / `false` / `null` as segments.
+
+### Build flavors
+
+Define named `[flavor.<name>]` tables in `Prism.toml` (lowercase ASCII names matching `[a-z0-9][a-z0-9_-]*`) to keep development, staging, and production configurations side by side:
+
+```toml
+[app]
+name = "My App Dev"
+bundle_id = "com.example.myapp.dev"
+default_store_flavor = "prod"
+
+[push]
+enabled = true
+apns_environment = "development"
+
+[network]
+allow_http_dev = ["192.168.1.20"]
+
+[env]
+API_URL = "http://localhost:8080"
+
+[flavor.prod]
+app.name = "My App"
+app.bundle_id = "com.example.myapp"
+push.apns_environment = "production"
+network.allow_http_dev = []
+
+[flavor.prod.env]
+API_URL = "https://api.example.com"
+```
+
+Select a flavor with `--flavor <name>` or the `PRISM_FLAVOR` environment variable (`--flavor` always wins). `--flavor` is independent of `--release`, and `prism config [--flavor <name>]` prints the resolved, validated TOML to stdout.
+
+- **Merge semantics:** base config is merged with `[flavor.<name>]` before derived defaults are computed. Tables merge recursively key by key; scalars and arrays replace (so `network.allow_http_dev = []` clears base dev hosts). Nested `[flavor.<name>.flavor]` is rejected. If a flavor changes `[app] bundle_id` while the base manifest sets a per-platform `bundle_id` (or `[android] package`) that the flavor does not override, `prism` warns that the platform still inherits the base ID.
+- **Strict validation:** every declared `[flavor.*]` table is validated on every `prism` command (not only the selected flavor), and unknown keys fail fast so typos in `[flavor.prod]` are caught during local dev runs.
+- **Compile-time `[env]` and `PRISM_FLAVOR`:** resolved `[env]` entries are passed to Cargo/rustc so Rust code can read them with `env!()` or `option_env!()`. `PRISM_FLAVOR` is exported when a flavor is active and explicitly unset otherwise (`option_env!("PRISM_FLAVOR")` evaluates to `Some("prod")` or `None`). Reserved build-control names (`PRISM_*`, `CARGO_*`, `RUSTFLAGS`, `RUSTC*`, and `PATH`) cannot be set in `[env]`. Manifest `[env]` keys override ambient shell variables (with a warning). `[env]` is compiled into the binary and is for **public build configuration only**: never put signing keys, passwords, or private secrets in `[env]` (keys containing `SECRET`, `PRIVATE_KEY`, `PASSWORD`, `PASSWD`, `TOKEN`, or `API_KEY` trigger a warning).
+- **Store safety:** projects with no `[flavor.*]` tables continue working unchanged. When `[flavor.*]` tables are defined, `--store`, `android --aab` (`prism build` / `prism run`), and `prism publish` resolve `--flavor`, then `PRISM_FLAVOR`, then `[app] default_store_flavor`, and fail with an error if none is set. Store/publish builds in flavor-enabled projects also fail if Apple push is enabled (`[push] enabled = true`) with resolved `apns_environment = "development"` or if resolved `[network] allow_http_dev` is non-empty.
+- **Artifact isolation:** flavored builds write platform manifests and packages under `target/<platform>/flavors/<name>/` so switching flavors cannot reuse stale manifests or bundles from another flavor.
 
 `[app] orientations` locks the app to some orientations (#310): any of
 `"portrait"`, `"portrait_upside_down"`, `"landscape"` (both),
@@ -286,6 +338,7 @@ target ». Dependencies the app takes only on the device go under the same
 
 | Variable | |
 |---|---|
+| `PRISM_FLAVOR` | build flavor fallback when `--flavor` is not passed; also exported to Cargo/rustc when a flavor is active |
 | `PRISM_PORT`, `PRISM_HOST` | web server address |
 | `PRISM_PUBLIC_ORIGIN` | the web app's public origin behind a proxy (`https://app.example.com`) |
 | `PRISM_SIM` | simulator (name or UDID); simulators are slimmed with `simslim` when installed |

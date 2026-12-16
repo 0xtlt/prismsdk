@@ -7,6 +7,31 @@ bumps the minor version). Every crate of the workspace shares one version.
 
 ## Unreleased
 
+### Added
+
+- CLI: per-platform `bundle_id` overrides across `[ios]`, `[macos]`, `[android]`,
+  `[linux]`, `[windows]`, `[tvos]`, `[watchos]`, and `[visionos]` in
+  `Prism.toml` (falling back to `[app] bundle_id`), plus `[android] package` as
+  an alias for `[android] bundle_id` with Android 223-byte and Java keyword
+  validation (#358, #359).
+- CLI: build flavors (`--flavor <name>`, `PRISM_FLAVOR`, `[flavor.<name>]`,
+  `[app] default_store_flavor`), compile-time `[env]` variables, and
+  `prism config [--flavor <name>]` to print the resolved, validated manifest
+  (#357, #360). Flavored builds isolate platform outputs under
+  `target/<platform>/flavors/<name>/`, enforce store safety checks on `--store`,
+  `android --aab`, and `prism publish` when flavors are defined, reject reserved
+  build-control names (`PRISM_*`, `CARGO_*`, `RUSTFLAGS`, `RUSTC*`, `PATH`) in
+  `[env]`, and warn when a flavor changes `[app] bundle_id` while inheriting a
+  base per-platform `bundle_id` / `[android] package`.
+
+### Changed
+
+- CLI: `Prism.toml` is now parsed with the `toml` crate and strict unknown-key
+  checking across base and all declared `[flavor.*]` tables (while keeping
+  backward compatibility for quoted booleans/numbers, numeric
+  `deployment_target`, and single-string lists). Unknown keys in existing
+  `Prism.toml` files now fail fast with a diagnostic (#357, #360).
+
 ## 0.7.4 (2026-12-11)
 
 Desktop windows can now be given a minimum and a maximum size:

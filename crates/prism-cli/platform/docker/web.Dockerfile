@@ -15,12 +15,14 @@ FROM scratch AS islands
 
 FROM rust:${RUST_VERSION}-bookworm AS build
 ARG PACKAGE
+ARG PRISM_FLAVOR=""
+ARG PRISM_BUILD_ENV=""
 WORKDIR /src
 COPY . .
 COPY --from=islands / /app-islands/
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target-docker \
-    cargo build --release -p "${PACKAGE}" --no-default-features --features web --target-dir /src/target-docker \
+    python3 -c 'import json, os, subprocess, sys; env = os.environ.copy(); env.pop("PRISM_FLAVOR", None); env.pop("PRISM_BUILD_ENV", None); env.update(json.loads(os.environ["PRISM_BUILD_ENV"]) if os.environ.get("PRISM_BUILD_ENV") else {}); (env.update({"PRISM_FLAVOR": os.environ["PRISM_FLAVOR"]}) if os.environ.get("PRISM_FLAVOR") else None); sys.exit(subprocess.call(["cargo", "build", "--release", "-p", os.environ["PACKAGE"], "--no-default-features", "--features", "web", "--target-dir", "/src/target-docker"], env=env))' \
  && cp /src/target-docker/release/"${PACKAGE}" /app-server \
  && mkdir -p /app-public \
  && cd "$(cargo metadata --format-version 1 --no-deps | python3 -c "import json,sys,os; m=json.load(sys.stdin); print(os.path.dirname(next(p['manifest_path'] for p in m['packages'] if p['name']=='${PACKAGE}')))")" \

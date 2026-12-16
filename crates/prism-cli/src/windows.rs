@@ -192,7 +192,7 @@ pub fn build(p: &Project, o: &Options) -> Result<PathBuf, String> {
     let has_assets = !asset_files.is_empty();
     files.extend(asset_files);
 
-    let out = p.target_dir.join("windows");
+    let out = p.platform_out_dir("windows");
     let base = format!(
         "{}-{}-windows-{}",
         p.package.replace('_', "-"),
@@ -556,6 +556,7 @@ fn cargo_build(
     env: &[(&'static str, String)],
 ) -> Result<(), String> {
     let mut cmd = Command::new("cargo");
+    p.apply_compile_env(&mut cmd);
     cmd.current_dir(&p.root)
         .args(["build", "--release", "-p", &p.package]);
     if let Some(t) = triple {
@@ -647,6 +648,10 @@ fn docker_args(
         format!("{REGISTRY_VOLUME}:/usr/local/cargo/registry"),
     ]);
     let project = crate::linux::in_container(&p.workspace_root, &p.root)?;
+    for (k, v) in p.compile_env_pairs() {
+        args.push("-e".into());
+        args.push(format!("{k}={v}"));
+    }
     let mut env = env.to_vec();
     if let Some(icon) = &p.icon {
         let icon = crate::linux::in_container(&p.workspace_root, icon)?;

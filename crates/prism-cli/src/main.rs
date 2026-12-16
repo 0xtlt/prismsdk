@@ -39,7 +39,7 @@ mod zip;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, Stdio};
 
-use config::Project;
+use config::{FlavorMode, Project};
 
 const USAGE: &str = "\
 prism — Rust UI for the web, Apple platforms, Linux, Windows and Android
@@ -50,12 +50,14 @@ USAGE:
     prism dev <target> [options]            Run, rebuild and restart on save (keeps the screen)
     prism build <target> [options]          Build release artifacts
     prism publish <target> [options]        Upload a store build (or notarize, macOS --direct)
+    prism config [--flavor <name>]          Print the resolved, validated Prism.toml
     prism devices                           List simulators, emulators and devices
 
 TARGETS:
     web, macos, ios, tvos, watchos, visionos, android, linux, windows
 
 OPTIONS:
+    --flavor <name>         Build flavor from [flavor.<name>] (fallback: PRISM_FLAVOR)
     --device <name|udid>    iOS: a real iPhone/iPad (signed with your team);
                             Android: an adb serial (emulator-5554, a phone)
     --sim <name|udid>       iOS/tvOS/watchOS/visionOS: a simulator
@@ -78,6 +80,8 @@ OPTIONS:
                             i686-pc-windows-gnullvm (x86) with llvm-mingw
 
 PUBLISH OPTIONS:
+    --flavor <name>         Build flavor from [flavor.<name>] (fallback: PRISM_FLAVOR,
+                            then [app] default_store_flavor)
     --dry-run               Build and check everything, send nothing
     --file <path>           Publish this .aab/.ipa/.pkg/.dmg instead of building
     --track <name>          Play: internal (default), alpha, beta, production
@@ -105,6 +109,7 @@ enum Target {
 
 #[derive(Default, Debug)]
 struct Options {
+    flavor: Option<String>,
     device: Option<String>,
     sim: Option<String>,
     release: bool,
@@ -211,12 +216,58 @@ fn run(args: &[String]) -> Result<(), String> {
             let prism = flag(args, "--prism").map(PathBuf::from);
             new::create(name, prism)
         }
+        "config" => {
+            let mut i = 1;
+            let mut flavor = None;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "-h" | "--help" => {
+                        println!("usage: prism config [--flavor <name>]");
+                        return Ok(());
+                    }
+                    "--flavor" => {
+                        let Some(val) = args
+                            .get(i + 1)
+                            .filter(|v| !v.is_empty() && !v.starts_with('-'))
+                        else {
+                            return Err("--flavor requires a flavor name".into());
+                        };
+                        flavor = Some(val.clone());
+                        i += 2;
+                    }
+                    other => {
+                        if let Some(val) = other.strip_prefix("--flavor=") {
+                            if val.is_empty() {
+                                return Err("--flavor requires a flavor name".into());
+                            }
+                            flavor = Some(val.to_string());
+                            i += 1;
+                        } else {
+                            return Err(format!(
+                                "unknown option {other:?}\nusage: prism config [--flavor <name>]"
+                            ));
+                        }
+                    }
+                }
+            }
+            let project = Project::find_with_flavor(flavor.as_deref(), FlavorMode::Normal)?;
+            for warning in &project.config_warnings {
+                eprintln!("prism: warning: {warning}");
+            }
+            for warning in project.env_warnings() {
+                eprintln!("prism: warning: {warning}");
+            }
+            print!("{}", project.resolved_toml()?);
+            Ok(())
+        }
         "publish" => {
             let target = parse_target(args.get(1).map(String::as_str)).ok_or(
-                "usage: prism publish <android|ios|tvos|watchos|visionos|macos> [--dry-run]",
+                "usage: prism publish <android|ios|tvos|watchos|visionos|macos> [--flavor <name>] [--dry-run]",
             )?;
             let opts = publish::PublishOptions::parse(args)?;
-            let project = Project::find()?;
+            let project = Project::find_with_flavor(opts.flavor.as_deref(), FlavorMode::Store)?;
+            let store_warnings = project.check_store_safety(target, opts.direct)?;
+            announce_build(&project, target, true, &store_warnings);
             publish::publish(&project, target, &opts)
         }
         "run" | "dev" | "build" => {
@@ -227,6 +278,7 @@ fn run(args: &[String]) -> Result<(), String> {
             })?;
             let has = |f: &str| args.iter().any(|a| a == f);
             let opts = Options {
+                flavor: parse_flavor_flag(args)?,
                 device: flag(args, "--device"),
                 sim: flag(args, "--sim"),
                 release: has("--release") || cmd == "build",
@@ -263,7 +315,19 @@ fn run(args: &[String]) -> Result<(), String> {
             if target == Target::Windows && cmd != "build" && opts.target.is_some() {
                 return Err("--target is for prism build windows".into());
             }
-            let project = Project::find()?;
+            let is_store = opts.store || opts.aab;
+            let mode = if is_store {
+                FlavorMode::Store
+            } else {
+                FlavorMode::Normal
+            };
+            let project = Project::find_with_flavor(opts.flavor.as_deref(), mode)?;
+            let store_warnings = if is_store {
+                project.check_store_safety(target, opts.direct)?
+            } else {
+                Vec::new()
+            };
+            announce_build(&project, target, is_store, &store_warnings);
             match cmd.as_str() {
                 "run" => run_target(&project, target, &opts),
                 "dev" => watch::dev(&project, target, &opts),
@@ -284,6 +348,52 @@ fn flag(args: &[String], name: &str) -> Option<String> {
         .position(|a| a == name)
         .and_then(|i| args.get(i + 1))
         .cloned()
+}
+
+pub(crate) fn parse_flavor_flag(args: &[String]) -> Result<Option<String>, String> {
+    let mut i = 0;
+    let mut found = None;
+    while i < args.len() {
+        if args[i] == "--flavor" {
+            let Some(val) = args
+                .get(i + 1)
+                .filter(|v| !v.is_empty() && !v.starts_with('-'))
+            else {
+                return Err("--flavor requires a flavor name".into());
+            };
+            found = Some(val.clone());
+            i += 2;
+        } else if let Some(val) = args[i].strip_prefix("--flavor=") {
+            if val.is_empty() {
+                return Err("--flavor requires a flavor name".into());
+            }
+            found = Some(val.to_string());
+            i += 1;
+        } else {
+            i += 1;
+        }
+    }
+    Ok(found)
+}
+
+fn announce_build(
+    p: &Project,
+    target: Target,
+    is_store_or_publish: bool,
+    extra_warnings: &[String],
+) {
+    if p.should_announce(is_store_or_publish) {
+        eprintln!("{}", p.startup_banner(target));
+    }
+    for warning in &p.config_warnings {
+        eprintln!("prism: warning: {warning}");
+    }
+    for warning in p.env_warnings() {
+        eprintln!("prism: warning: {warning}");
+    }
+    for warning in extra_warnings {
+        eprintln!("prism: warning: {warning}");
+    }
 }
 
 // --- Running -------------------------------------------------------------------------
@@ -323,9 +433,20 @@ fn build_target(p: &Project, target: Target, o: &Options) -> Result<(), String> 
         Target::Windows => windows::build(p, o).map(|_| ()),
         Target::Web => {
             build(p, target, o)?;
-            let bin = binary(p, target, o);
+            let built_bin = binary(p, target, o);
+            let out_bin = if p.flavor.is_some() {
+                let dir =
+                    p.platform_out_dir("web")
+                        .join(if o.release { "release" } else { "debug" });
+                std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+                let dest = dir.join(format!("{}{}", p.package, std::env::consts::EXE_SUFFIX));
+                std::fs::copy(&built_bin, &dest).map_err(|e| format!("{}: {e}", dest.display()))?;
+                dest
+            } else {
+                built_bin
+            };
             // Hashed static files (client, CSS, assets) for a CDN.
-            let public = bin.with_file_name("public");
+            let public = out_bin.with_file_name("public");
             let _ = std::fs::remove_dir_all(&public);
             let status = spawn(
                 p,
@@ -338,7 +459,7 @@ fn build_target(p: &Project, target: Target, o: &Options) -> Result<(), String> 
             if !status.success() {
                 return Err(format!("exporting static files failed ({status})"));
             }
-            println!("Built {}", bin.display());
+            println!("Built {}", out_bin.display());
             println!(
                 "Static files: {}/ (content-hashed, cache them forever)",
                 public.display()
@@ -369,6 +490,7 @@ fn build(p: &Project, target: Target, o: &Options) -> Result<(), String> {
     }
     let mut cmd = Command::new("cargo");
     cmd.current_dir(&p.root).args(["build", "-p", &p.package]);
+    p.apply_compile_env(&mut cmd);
     p.deployment_env(&mut cmd);
     if o.release {
         cmd.arg("--release");
@@ -417,6 +539,14 @@ fn spawn(
 ) -> Result<Child, String> {
     let mut cmd = Command::new(binary(p, target, o));
     cmd.current_dir(&p.root);
+    match &p.flavor {
+        Some(flavor) => {
+            cmd.env("PRISM_FLAVOR", flavor);
+        }
+        None => {
+            cmd.env_remove("PRISM_FLAVOR");
+        }
+    }
     if let Some(path) = &o.path {
         cmd.env("PRISM_PATH", path);
     }
@@ -463,6 +593,7 @@ fn apple_command(
         _ => "ios-run.sh",
     };
     let mut cmd = Command::new("bash");
+    p.apply_compile_env(&mut cmd);
     cmd.arg(platform.join("scripts").join(script))
         .arg(&p.package)
         .current_dir(&p.root)

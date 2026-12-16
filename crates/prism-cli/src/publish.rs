@@ -11,6 +11,7 @@ use crate::play;
 use crate::{Options, Target, flag};
 
 pub struct PublishOptions {
+    pub flavor: Option<String>,
     pub dry_run: bool,
     /// An already built package instead of building one.
     pub file: Option<PathBuf>,
@@ -26,6 +27,7 @@ pub struct PublishOptions {
 impl PublishOptions {
     pub fn parse(args: &[String]) -> Result<Self, String> {
         Ok(PublishOptions {
+            flavor: crate::parse_flavor_flag(args)?,
             dry_run: args.iter().any(|a| a == "--dry-run"),
             file: flag(args, "--file").map(PathBuf::from),
             track: flag(args, "--track"),
@@ -56,18 +58,17 @@ pub fn apple_sdk(target: Target) -> &'static str {
 /// Where `prism build <target> --store/--aab/--direct` writes its package.
 pub fn package_path(p: &Project, target: Target, direct: bool) -> PathBuf {
     match target {
-        Target::Android => p.target_dir.join(format!("android/release/{}.aab", p.name)),
-        Target::Macos => p.target_dir.join(format!(
-            "macos/{}.{}",
+        Target::Android => p
+            .platform_out_dir("android")
+            .join(format!("release/{}.aab", p.name)),
+        Target::Macos => p.platform_out_dir("macos").join(format!(
+            "{}.{}",
             p.name,
             if direct { "dmg" } else { "pkg" }
         )),
-        t => p.target_dir.join(format!(
-            "{}/{}/{}.ipa",
-            crate::os_name(t),
-            apple_sdk(t),
-            p.name
-        )),
+        t => p
+            .platform_out_dir(crate::os_name(t))
+            .join(format!("{}/{}.ipa", apple_sdk(t), p.name)),
     }
 }
 
@@ -85,6 +86,7 @@ pub fn publish(p: &Project, target: Target, o: &PublishOptions) -> Result<(), St
         Some(f) => f.clone(),
         None => {
             let build = Options {
+                flavor: o.flavor.clone(),
                 release: true,
                 aab: target == Target::Android,
                 store: target != Target::Android && !o.direct,

@@ -96,7 +96,9 @@ esac
 [[ -n "$DIST" ]] && GROUP="$TEAM.$BUNDLE_ID"
 TIMESTAMP=(--timestamp=none)
 [[ "$DIST" == developer-id && "${PRISM_TIMESTAMP:-}" != none ]] && TIMESTAMP=(--timestamp)
-OUT="$TARGET_DIR/macos"
+FLAVOR_DIR=""
+[[ -n "${PRISM_FLAVOR:-}" ]] && FLAVOR_DIR="/flavors/$PRISM_FLAVOR"
+OUT="$TARGET_DIR/macos$FLAVOR_DIR"
 APP="$OUT/$APP_NAME.app"
 APPEX="$APP/Contents/PlugIns/PrismWidgets.appex"
 GEN="$OUT/generated"
