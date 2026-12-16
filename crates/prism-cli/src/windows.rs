@@ -37,7 +37,10 @@ pub fn app_env(p: &Project) -> Vec<(&'static str, String)> {
     let mut env = vec![
         ("PRISM_APP_NAME", p.name.clone()),
         ("PRISM_VERSION", p.version.clone()),
-        ("PRISM_BUNDLE_ID", p.bundle_id.clone()),
+        (
+            "PRISM_BUNDLE_ID",
+            p.bundle_id_for(crate::Target::Windows).to_string(),
+        ),
     ];
     if let Some(b) = &p.build {
         env.push(("PRISM_BUILD", b.clone()));
@@ -129,7 +132,7 @@ pub fn build(p: &Project, o: &Options) -> Result<PathBuf, String> {
     let certificate = Certificate::from_env()?;
     // Before the build: what Prism.toml says must fit an MSIX.
     if o.msix {
-        msix::package_name(&p.bundle_id)?;
+        msix::package_name(p.bundle_id_for(crate::Target::Windows))?;
         if let Some(publisher) = &p.package_publisher {
             msix::check_publisher(publisher)
                 .map_err(|e| format!("Prism.toml [windows] package_publisher: {e}"))?;
@@ -394,7 +397,7 @@ fn check_wns_ids(p: &Project) -> Result<(), String> {
 
 /// The MSIX's manifest.
 fn manifest(p: &Project, arch: &str, publisher: String) -> Result<msix::Manifest, String> {
-    let name = msix::package_name(&p.bundle_id)?;
+    let name = msix::package_name(p.bundle_id_for(crate::Target::Windows))?;
     Ok(msix::Manifest {
         toast_clsid: msix::class_id(&format!("{name}|{publisher}")),
         name,
@@ -868,6 +871,20 @@ mod tests {
         assert_eq!(m.publisher_display_name, "Example, Inc.");
         assert_eq!(m.toast_clsid, msix::class_id("com.example.app|CN=Example"));
         assert!(m.xml().contains("WindowsAppRuntimePushServer"));
+
+        // `[windows] bundle_id` overrides `[app] bundle_id` for MSIX manifest and env.
+        p.bundle_ids.windows = Some("com.example.win_app".into());
+        let win_m = manifest(&p, "win-arm64", "CN=Example".into()).unwrap();
+        assert_eq!(win_m.name, "com.example.win-app");
+        assert_eq!(
+            win_m.toast_clsid,
+            msix::class_id("com.example.win-app|CN=Example")
+        );
+        assert!(
+            app_env(&p)
+                .iter()
+                .any(|(k, v)| *k == "PRISM_BUNDLE_ID" && v == "com.example.win_app")
+        );
     }
 
     #[test]

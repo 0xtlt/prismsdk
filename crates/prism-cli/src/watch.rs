@@ -58,24 +58,10 @@ fn restart(
 ) -> Result<(), String> {
     if matches!(
         target,
-        Target::Ios | Target::Tvos | Target::Watchos | Target::Visionos
+        Target::Ios | Target::Tvos | Target::Watchos | Target::Visionos | Target::Android
     ) {
-        // Builds, reinstalls and relaunches (the simulator terminates the old process).
-        let mut env = env.to_vec();
-        match target {
-            Target::Tvos => env.push(("PRISM_OS", "tvos".into())),
-            Target::Watchos => env.push(("PRISM_OS", "watchos".into())),
-            Target::Visionos => env.push(("PRISM_OS", "visionos".into())),
-            _ => {}
-        }
-        let status = crate::apple_command(p, "ios-run.sh", o, false, &env)?
-            .status()
-            .map_err(|e| e.to_string())?;
-        return status.success().then_some(()).ok_or("build failed".into());
-    }
-    if target == Target::Android {
-        // Reinstalling replaces the running app, relaunched on --path.
-        let status = crate::apple_command(p, "android-run.sh", o, false, env)?
+        // Builds, reinstalls and relaunches (simulator / device replaces the running app).
+        let status = crate::apple_command(p, target, o, false, env)?
             .status()
             .map_err(|e| e.to_string())?;
         return status.success().then_some(()).ok_or("build failed".into());

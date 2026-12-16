@@ -1,10 +1,11 @@
 //! #358: `android-run.sh` and `android-manifest-merge.py` use `PRISM_BUNDLE_ID`
-//! (populated from `[android] package` when set, else `[app] bundle_id`) for
-//! `google-services.json` lookup, merged `${applicationId}` placeholders,
-//! `AndroidManifest.xml` (`package` and `PrismFiles` authority), and `adb`
-//! launch commands.
+//! (populated from `[android] bundle_id` / `[android] package` when set, else
+//! `[app] bundle_id`) for `google-services.json` lookup, merged `${applicationId}`
+//! placeholders, `AndroidManifest.xml` (`package` and `PrismFiles` authority),
+//! and `adb` launch commands.
 #![cfg(unix)]
 
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Command;
 
@@ -17,11 +18,65 @@ fn script() -> String {
     std::fs::read_to_string(path).unwrap()
 }
 
-/// From the line containing `from` to the next line matching `to` (exact), included.
-fn section(script: &str, from: &str, to: &str) -> String {
+/// Extracts the single assignment line starting with `prefix`.
+fn extract_line(script: &str, prefix: &str) -> String {
+    script
+        .lines()
+        .find(|l| l.trim_start().starts_with(prefix))
+        .expect(prefix)
+        .to_string()
+}
+
+/// Extracts a balanced bash `if ... fi` block starting at the line containing
+/// `header`, skipping lines inside heredocs.
+fn extract_if_block(script: &str, header: &str) -> String {
     let lines: Vec<&str> = script.lines().collect();
-    let start = lines.iter().position(|l| l.contains(from)).expect(from);
-    let end = start + lines[start..].iter().position(|l| *l == to).expect(to);
+    let start = lines.iter().position(|l| l.contains(header)).expect(header);
+    let mut depth = 0usize;
+    let mut heredoc_end: Option<String> = None;
+    for (idx, line) in lines[start..].iter().enumerate() {
+        let trimmed = line.trim();
+        if let Some(delim) = &heredoc_end {
+            if trimmed == delim {
+                heredoc_end = None;
+            }
+            continue;
+        }
+        if let Some((_, rest)) = trimmed.split_once("<<") {
+            let delim = rest
+                .trim_start_matches('-')
+                .trim()
+                .trim_matches(|c| c == '\'' || c == '"');
+            if !delim.is_empty()
+                && delim
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            {
+                heredoc_end = Some(delim.to_string());
+            }
+        }
+        if trimmed.starts_with("if ") && trimmed.ends_with("then") {
+            depth += 1;
+        } else if trimmed == "fi" {
+            depth = depth.checked_sub(1).expect("balanced if/fi");
+            if depth == 0 {
+                return lines[start..=start + idx].join("\n");
+            }
+        }
+    }
+    panic!("unterminated if block for {header}");
+}
+
+/// Extracts a heredoc from the line containing `header` through its `delimiter` line.
+fn extract_heredoc(script: &str, header: &str, delimiter: &str) -> String {
+    let lines: Vec<&str> = script.lines().collect();
+    let start = lines.iter().position(|l| l.contains(header)).expect(header);
+    let end = start
+        + lines[start + 1..]
+            .iter()
+            .position(|l| l.trim() == delimiter)
+            .expect(delimiter)
+        + 1;
     lines[start..=end].join("\n")
 }
 
@@ -51,11 +106,13 @@ fn google_services_matches_android_package_id() {
     )
     .unwrap();
 
-    let step = section(&script(), "if [[ -n \"$GSERVICES\" ]]; then", "fi");
+    let s = script();
+    let app_id_line = extract_line(&s, "APP_ID=");
+    let step = extract_if_block(&s, "if [[ -n \"$GSERVICES\" ]]; then");
 
-    // Matches when `APP_ID` is the Android package override.
+    // Matches when `PRISM_BUNDLE_ID` is the Android package override.
     let ok_harness = format!(
-        "set -euo pipefail\nOUT=\"{}\"\nGSERVICES=\"{}\"\nAPP_ID=com.example.my_app\n{step}\n",
+        "set -euo pipefail\nOUT=\"{}\"\nGSERVICES=\"{}\"\nLIB=my_app\nPRISM_BUNDLE_ID=com.example.my_app\n{app_id_line}\n{step}\n",
         dir.join("out").display(),
         gservices.display(),
     );
@@ -73,9 +130,9 @@ fn google_services_matches_android_package_id() {
     assert!(xml.contains("1:1234567890:android:abcdef"), "{xml}");
     assert!(xml.contains("example-proj"), "{xml}");
 
-    // Fails when `APP_ID` does not match the package in google-services.json.
+    // Fails when `PRISM_BUNDLE_ID` does not match the package in google-services.json.
     let bad_harness = format!(
-        "set -euo pipefail\nOUT=\"{}\"\nGSERVICES=\"{}\"\nAPP_ID=com.example.myApp\n{step}\n",
+        "set -euo pipefail\nOUT=\"{}\"\nGSERVICES=\"{}\"\nLIB=my_app\nPRISM_BUNDLE_ID=com.example.myApp\n{app_id_line}\n{step}\n",
         dir.join("out").display(),
         gservices.display(),
     );
@@ -140,8 +197,9 @@ fn manifest_and_adb_launch_use_android_package_id() {
     std::fs::create_dir_all(dir.join("out")).unwrap();
 
     let s = script();
-    let manifest_step = section(&s, "cat > \"$OUT/AndroidManifest.xml\" <<XML", "XML");
-    let launch_step = section(&s, "echo \"Installed $APP_ID on $SERIAL\"", "fi");
+    let app_id_line = extract_line(&s, "APP_ID=");
+    let manifest_step = extract_heredoc(&s, "cat > \"$OUT/AndroidManifest.xml\" <<XML", "XML");
+    let launch_step = extract_if_block(&s, "if [[ $LAUNCH == 1 ]]; then");
 
     let adb_log = dir.join("adb.log");
     let fake_adb = dir.join("adb");
@@ -153,18 +211,15 @@ fn manifest_and_adb_launch_use_android_package_id() {
         ),
     )
     .unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&fake_adb, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    std::fs::set_permissions(&fake_adb, std::fs::Permissions::from_mode(0o755)).unwrap();
 
     let harness = format!(
         r#"set -euo pipefail
 OUT="{out}"
-APP_ID="com.example.my_app"
-APP_NAME="My App"
 LIB="my_app"
+PRISM_BUNDLE_ID="com.example.my_app"
+{app_id_line}
+APP_NAME="My App"
 SCHEME="prism-my-app"
 PERMS="" PUSH_PERMS="" CAR_FEATURES="" PUSH_QUERIES=""
 ICON_ATTR="" NET_ATTR="" SCREEN_ORIENTATION=""

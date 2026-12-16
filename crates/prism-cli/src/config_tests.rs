@@ -439,15 +439,17 @@ fn permissions_turn_on_prismsdk_features() {
     );
 }
 
-/// #358: `[android] package` overrides `[app] bundle_id` on Android only,
-/// falls back to `bundle_id` when unset, and follows Android package rules.
+/// #358: `[android] bundle_id` and its alias `[android] package` override
+/// `[app] bundle_id` on Android only, reject setting both at once, fall back
+/// to `[app] bundle_id` when unset or empty, and enforce Android package rules
+/// (<= 223 bytes, no Java reserved keywords).
 #[test]
 fn android_package_override_fallback_and_validation() {
     let dir = TempDir::new("android-pkg");
 
     // Unset: falls back to `[app] bundle_id` (or Cargo-derived default).
     let default = project(&dir, None, CARGO).unwrap();
-    assert_eq!(default.android_package, None);
+    assert_eq!(default.bundle_ids.android, None);
     assert_eq!(default.android_package(), "dev.prism.my-app");
 
     let shared = project(
@@ -457,64 +459,90 @@ fn android_package_override_fallback_and_validation() {
     )
     .unwrap();
     assert_eq!(shared.bundle_id, "com.example.myApp");
-    assert_eq!(shared.android_package, None);
+    assert_eq!(shared.bundle_ids.android, None);
     assert_eq!(shared.android_package(), "com.example.myApp");
 
-    // Empty string is treated as unset, matching other optional fields.
-    let empty = project(
-        &dir,
-        Some("[app]\nbundle_id = \"com.example.myApp\"\n[android]\npackage = \"\"\n"),
-        CARGO,
-    )
-    .unwrap();
-    assert_eq!(empty.android_package, None);
-    assert_eq!(empty.android_package(), "com.example.myApp");
+    // Empty string is treated as unset for both `bundle_id` and `package`.
+    for key in ["bundle_id", "package"] {
+        let toml = format!("[app]\nbundle_id = \"com.example.myApp\"\n[android]\n{key} = \"\"\n");
+        let empty = project(&dir, Some(&toml), CARGO).unwrap();
+        assert_eq!(empty.bundle_ids.android, None, "{key}");
+        assert_eq!(empty.android_package(), "com.example.myApp", "{key}");
+    }
 
-    // Override set alongside `[app] package` and `[app] bundle_id`.
-    let overridden = project(
+    // Setting both `[android] bundle_id` and `[android] package` non-empty is an error.
+    let both = project(
         &dir,
-        Some(
-            "[app]\npackage = \"my_app\"\nbundle_id = \"com.example.myApp\"\n[android]\npackage = \"com.example.my_app\"\n",
-        ),
+        Some("[android]\nbundle_id = \"com.example.one\"\npackage = \"com.example.two\"\n"),
         CARGO,
     )
+    .err()
     .unwrap();
-    assert_eq!(overridden.package, "my_app");
-    assert_eq!(overridden.bundle_id, "com.example.myApp");
-    assert_eq!(
-        overridden.android_package.as_deref(),
-        Some("com.example.my_app")
+    assert!(
+        both.contains("[android]") && both.contains("bundle_id") && both.contains("package"),
+        "{both}"
     );
-    assert_eq!(overridden.android_package(), "com.example.my_app");
 
-    // Valid Android package names.
+    // Setting one non-empty and the other empty succeeds.
+    let one_empty = project(
+        &dir,
+        Some("[android]\nbundle_id = \"com.example.my_app\"\npackage = \"\"\n"),
+        CARGO,
+    )
+    .unwrap();
+    assert_eq!(one_empty.android_package(), "com.example.my_app");
+
+    // Both `[android] bundle_id` and `[android] package` work alongside `[app] package` and `[app] bundle_id`.
+    for key in ["bundle_id", "package"] {
+        let toml = format!(
+            "[app]\npackage = \"my_app\"\nbundle_id = \"com.example.myApp\"\n[android]\n{key} = \"com.example.my_app\"\n"
+        );
+        let overridden = project(&dir, Some(&toml), CARGO).unwrap();
+        assert_eq!(overridden.package, "my_app");
+        assert_eq!(overridden.bundle_id, "com.example.myApp");
+        assert_eq!(
+            overridden.bundle_ids.android.as_deref(),
+            Some("com.example.my_app")
+        );
+        assert_eq!(overridden.android_package(), "com.example.my_app");
+    }
+
+    // Valid Android package names, including non-keyword words containing keywords or different case.
     for id in [
         "com.example.my_app",
         "com.example.myApp",
         "org.Example_2.App_3",
         "a.b",
+        "com.example.classic",
+        "com.example.my_class",
+        "com.example.Class",
+        "com.example.true_story",
     ] {
-        let toml = format!("[android]\npackage = \"{id}\"\n");
-        let p = project(&dir, Some(&toml), CARGO).unwrap();
-        assert_eq!(p.android_package(), id);
+        for key in ["bundle_id", "package"] {
+            let toml = format!("[android]\n{key} = \"{id}\"\n");
+            let p = project(&dir, Some(&toml), CARGO).unwrap();
+            assert_eq!(p.android_package(), id, "{key}={id}");
+        }
     }
-    assert_eq!(
-        project(
-            &dir,
-            Some(&format!(
-                "[android]\npackage = \"com.{}\"\n",
-                "a".repeat(251)
-            )),
-            CARGO
-        )
-        .unwrap()
-        .android_package()
-        .len(),
-        255
-    );
 
-    // Invalid Android package names (hyphens, leading digits/underscores, single segment, injection, > 255 bytes).
-    let long = format!("com.{}", "a".repeat(252));
+    // Android max length is 223 bytes (aapt2 rejects 224 bytes).
+    let max_ok = format!("com.{}", "a".repeat(219));
+    assert_eq!(max_ok.len(), 223);
+    for key in ["bundle_id", "package"] {
+        let toml = format!("[android]\n{key} = \"{max_ok}\"\n");
+        assert_eq!(
+            project(&dir, Some(&toml), CARGO)
+                .unwrap()
+                .android_package()
+                .len(),
+            223
+        );
+    }
+
+    // Invalid Android package names (hyphens, leading digits/underscores, single segment,
+    // whitespace, injection, non-ASCII, 224 bytes).
+    let too_long = format!("com.{}", "a".repeat(220));
+    assert_eq!(too_long.len(), 224);
     for id in [
         "com.example.my-app",
         "com.2example.app",
@@ -522,6 +550,7 @@ fn android_package_override_fallback_and_validation() {
         "com._example.app",
         "_com.example.app",
         "app",
+        "   ",
         "com..app",
         ".com.app",
         "com.app.",
@@ -530,14 +559,215 @@ fn android_package_override_fallback_and_validation() {
         "dev.prism.a pp",
         "../../tmp/app",
         "com.example.café",
-        long.as_str(),
+        too_long.as_str(),
     ] {
-        let toml = format!("[android]\npackage = \"{id}\"\n");
-        let err = project(&dir, Some(&toml), CARGO).err();
-        assert!(
-            err.as_deref()
-                .is_some_and(|e| e.contains("[android] package")),
-            "{id}: {err:?}"
-        );
+        for key in ["bundle_id", "package"] {
+            let toml = format!("[android]\n{key} = \"{id}\"\n");
+            let err = project(&dir, Some(&toml), CARGO).err();
+            let expected_key = format!("[android] {key}");
+            assert!(
+                err.as_deref().is_some_and(|e| e.contains(&expected_key)),
+                "{key}={id}: {err:?}"
+            );
+        }
+    }
+
+    // All 50 Java reserved keywords plus true, false, null are rejected in any segment.
+    let java_keywords = [
+        "abstract",
+        "assert",
+        "boolean",
+        "break",
+        "byte",
+        "case",
+        "catch",
+        "char",
+        "class",
+        "const",
+        "continue",
+        "default",
+        "do",
+        "double",
+        "else",
+        "enum",
+        "extends",
+        "final",
+        "finally",
+        "float",
+        "for",
+        "goto",
+        "if",
+        "implements",
+        "import",
+        "instanceof",
+        "int",
+        "interface",
+        "long",
+        "native",
+        "new",
+        "package",
+        "private",
+        "protected",
+        "public",
+        "return",
+        "short",
+        "static",
+        "strictfp",
+        "super",
+        "switch",
+        "synchronized",
+        "this",
+        "throw",
+        "throws",
+        "transient",
+        "try",
+        "void",
+        "volatile",
+        "while",
+        "true",
+        "false",
+        "null",
+    ];
+    assert_eq!(java_keywords.len(), 53);
+    for kw in java_keywords {
+        for id in [
+            format!("{kw}.example.app"),
+            format!("com.{kw}.app"),
+            format!("com.example.{kw}"),
+        ] {
+            let toml = format!("[android]\nbundle_id = \"{id}\"\n");
+            let err = project(&dir, Some(&toml), CARGO).err();
+            assert!(
+                err.as_deref()
+                    .is_some_and(|e| e.contains("[android] bundle_id") && e.contains(kw)),
+                "{id}: {err:?}"
+            );
+        }
+    }
+}
+
+/// Every platform section supports an optional `bundle_id` override with
+/// fallback to `[app] bundle_id` and validation matching `[app] bundle_id`.
+#[test]
+fn per_platform_bundle_id_overrides_and_validation() {
+    use crate::Target;
+
+    let dir = TempDir::new("platform-bundle-ids");
+
+    let all_overridden = project(
+        &dir,
+        Some(
+            r#"[app]
+bundle_id = "com.example.shared"
+
+[ios]
+bundle_id = "com.example.ios-app"
+
+[macos]
+bundle_id = "com.example.mac-app"
+
+[android]
+bundle_id = "com.example.android_app"
+
+[linux]
+bundle_id = "org.Example_2.Linux-App"
+
+[windows]
+bundle_id = "com.example.win-app"
+
+[tvos]
+bundle_id = "com.example.tv-app"
+
+[watchos]
+bundle_id = "com.example.watch-app"
+
+[visionos]
+bundle_id = "com.example.vision-app"
+"#,
+        ),
+        CARGO,
+    )
+    .unwrap();
+
+    assert_eq!(all_overridden.bundle_id, "com.example.shared");
+    assert_eq!(
+        all_overridden.bundle_id_for(Target::Ios),
+        "com.example.ios-app"
+    );
+    assert_eq!(
+        all_overridden.bundle_id_for(Target::Macos),
+        "com.example.mac-app"
+    );
+    assert_eq!(
+        all_overridden.bundle_id_for(Target::Android),
+        "com.example.android_app"
+    );
+    assert_eq!(
+        all_overridden.bundle_id_for(Target::Linux),
+        "org.Example_2.Linux-App"
+    );
+    assert_eq!(
+        all_overridden.bundle_id_for(Target::Windows),
+        "com.example.win-app"
+    );
+    assert_eq!(
+        all_overridden.bundle_id_for(Target::Tvos),
+        "com.example.tv-app"
+    );
+    assert_eq!(
+        all_overridden.bundle_id_for(Target::Watchos),
+        "com.example.watch-app"
+    );
+    assert_eq!(
+        all_overridden.bundle_id_for(Target::Visionos),
+        "com.example.vision-app"
+    );
+    assert_eq!(
+        all_overridden.bundle_id_for(Target::Web),
+        "com.example.shared"
+    );
+
+    // Non-Android sections accept empty string as fallback, allow hyphenated IDs,
+    // and reject invalid values (whitespace-only, shell metacharacters, empty segments, > 255 bytes).
+    let long = format!("com.{}", "a".repeat(252));
+    for (section, target) in [
+        ("ios", Target::Ios),
+        ("macos", Target::Macos),
+        ("linux", Target::Linux),
+        ("windows", Target::Windows),
+        ("tvos", Target::Tvos),
+        ("watchos", Target::Watchos),
+        ("visionos", Target::Visionos),
+    ] {
+        let empty_toml =
+            format!("[app]\nbundle_id = \"com.example.shared\"\n[{section}]\nbundle_id = \"\"\n");
+        let fallback = project(&dir, Some(&empty_toml), CARGO).unwrap();
+        assert_eq!(fallback.bundle_id_for(target), "com.example.shared");
+
+        let hyphen_toml = format!("[{section}]\nbundle_id = \"org.Example_2.My-App\"\n");
+        let valid = project(&dir, Some(&hyphen_toml), CARGO).unwrap();
+        assert_eq!(valid.bundle_id_for(target), "org.Example_2.My-App");
+
+        for bad in [
+            "   ",
+            "app",
+            "com..app",
+            ".com.app",
+            "com.app.",
+            "dev.prism.$(touch pwned)",
+            r#"dev.prism.app\";touch pwned;\""#,
+            "dev.prism.a pp",
+            "../../tmp/app",
+            "com.example.café",
+            long.as_str(),
+        ] {
+            let toml = format!("[{section}]\nbundle_id = \"{bad}\"\n");
+            let err = project(&dir, Some(&toml), CARGO).err();
+            let expected_key = format!("[{section}] bundle_id");
+            assert!(
+                err.as_deref().is_some_and(|e| e.contains(&expected_key)),
+                "[{section}] {bad}: {err:?}"
+            );
+        }
     }
 }

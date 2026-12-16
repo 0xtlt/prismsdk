@@ -21,7 +21,10 @@ fn run(cmd: &mut Command, what: &str) -> Result<(), String> {
 /// The packaging script's settings, from Prism.toml.
 fn package_env(p: &Project) -> Vec<(&'static str, String)> {
     let mut env = vec![
-        ("PRISM_BUNDLE_ID", p.bundle_id.clone()),
+        (
+            "PRISM_BUNDLE_ID",
+            p.bundle_id_for(crate::Target::Linux).to_string(),
+        ),
         ("PRISM_APP_NAME", p.name.clone()),
         ("PRISM_VERSION", p.version.clone()),
         ("PRISM_BUILD", p.build.clone().unwrap_or_else(|| "1".into())),
@@ -211,7 +214,7 @@ pub(crate) mod tests {
             package: "my_app".into(),
             name: "My App".into(),
             bundle_id: "com.example.app".into(),
-            android_package: None,
+            bundle_ids: Default::default(),
             version: "1.2.0".into(),
             icon: Some("/w/examples/app/icon.png".into()),
             build: Some("7".into()),
@@ -279,9 +282,9 @@ pub(crate) mod tests {
         outside.icon = Some("/elsewhere/icon.png".into());
         assert!(docker_args(&outside, Path::new("/p"), Path::new("/o")).is_err());
 
-        // Setting `[android] package` does not change the Linux bundle ID.
+        // Setting another platform's bundle ID does not change Linux's.
         let mut with_android = project();
-        with_android.android_package = Some("com.example.my_app".into());
+        with_android.bundle_ids.android = Some("com.example.my_app".into());
         let linux_line = docker_args(
             &with_android,
             Path::new("/w/target/prism/platform"),
@@ -292,6 +295,20 @@ pub(crate) mod tests {
         assert!(
             linux_line.contains("-e PRISM_BUNDLE_ID=com.example.app"),
             "{linux_line}"
+        );
+
+        // Setting `[linux] bundle_id` overrides `PRISM_BUNDLE_ID` for Linux.
+        with_android.bundle_ids.linux = Some("com.example.linux-app".into());
+        let linux_override = docker_args(
+            &with_android,
+            Path::new("/w/target/prism/platform"),
+            Path::new("/real/linux"),
+        )
+        .unwrap()
+        .join(" ");
+        assert!(
+            linux_override.contains("-e PRISM_BUNDLE_ID=com.example.linux-app"),
+            "{linux_override}"
         );
     }
 }

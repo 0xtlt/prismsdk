@@ -11,7 +11,7 @@
 # Environment:
 #   ANDROID_HOME       the SDK (mise.toml sets ~/Library/Android/sdk)
 #   PRISM_SERIAL       adb serial of the device (default: the only one connected)
-#   PRISM_BUNDLE_ID    application id (default dev.prism.<package>; [android] package or [app] bundle_id)
+#   PRISM_BUNDLE_ID    application id (default dev.prism.<package>; [android] bundle_id, [android] package, or [app] bundle_id)
 #   PRISM_APP_NAME     label (default: package name, capitalized)
 #   PRISM_VERSION      version name (default 0.1.0)
 #   PRISM_ICON         1024×1024 PNG app icon

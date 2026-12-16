@@ -648,7 +648,7 @@ pub fn package_name(bundle_id: &str) -> Result<String, String> {
         Ok(name)
     } else {
         Err(format!(
-            "Prism.toml [app] bundle_id: {bundle_id:?} cannot name an MSIX (3 to 50 letters, digits, `.` and `-`)"
+            "Prism.toml [windows] bundle_id or [app] bundle_id: {bundle_id:?} cannot name an MSIX (3 to 50 letters, digits, `.` and `-`)"
         ))
     }
 }

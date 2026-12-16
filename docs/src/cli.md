@@ -74,6 +74,7 @@ email_address = ["app_functionality", "linked"]
 enabled = true                # Android: bundles Google Play Billing
 
 [ios]
+# bundle_id = "com.example.counter-ios"  # optional per-platform override (default: [app] bundle_id)
 team = "ABCDE12345"           # Apple team for real devices
 simulator = "iPhone 17"       # default simulator
 device = "My iPhone"          # default device (instead of a simulator)
@@ -82,14 +83,19 @@ associated_domains = ["webcredentials:example.com", "applinks:example.com"]  # p
 deployment_target = "17.0"    # oldest iOS/iPadOS (the default)
 
 [macos]                       # likewise [tvos] (17.0), [watchos] (10.0), [visionos] (26.0)
+# bundle_id = "com.example.counter-mac"  # optional per-platform override (also [tvos], [watchos], [visionos])
 deployment_target = "13.0"
 
 [android]
-# package = "com.example.counter_app"  # optional Android applicationId (default: [app] bundle_id)
-# version_code = 7                     # instead of [app] build
-# track = "internal"                   # `prism publish android` (internal, alpha, beta, production)
+# bundle_id = "com.example.counter_app"  # optional Android applicationId (alias: `package`; default: [app] bundle_id)
+# version_code = 7                       # instead of [app] build
+# track = "internal"                     # `prism publish android` (internal, alpha, beta, production)
+
+[linux]
+# bundle_id = "com.example.counter-linux"  # optional per-platform override (default: [app] bundle_id)
 
 [windows]
+# bundle_id = "com.example.counter-win"    # optional per-platform override (default: [app] bundle_id)
 publisher = "Example Ltd"     # the executable's CompanyName (default: Cargo.toml's first author)
 
 [network]
@@ -100,6 +106,15 @@ allow_http_dev = ["192.168.1.20"]   # the same, in development builds only
 islands = ["islands/chart"]   # WASM island crates, on one line (see Islands)
 island_budget_kb = 40         # gzip per island: `prism build web` fails above it
 ```
+
+Every platform section (`[ios]`, `[macos]`, `[android]`, `[linux]`, `[windows]`,
+`[tvos]`, `[watchos]`, `[visionos]`) accepts an optional `bundle_id` that
+overrides `[app] bundle_id` for that platform (falling back to `[app] bundle_id`
+when unset or empty). `[android]` also accepts `package` as an alias for
+`bundle_id` (set only one of the two); Android identifiers must be at most 223
+bytes, use dot-separated segments starting with an ASCII letter followed by
+letters, digits or `_`, and must not use Java reserved keywords or `true` /
+`false` / `null` as segments.
 
 `[app] orientations` locks the app to some orientations (#310): any of
 `"portrait"`, `"portrait_upside_down"`, `"landscape"` (both),

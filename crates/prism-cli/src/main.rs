@@ -290,12 +290,10 @@ fn flag(args: &[String], name: &str) -> Option<String> {
 
 fn run_target(p: &Project, target: Target, o: &Options) -> Result<(), String> {
     match target {
-        Target::Ios => apple_script(p, "ios-run.sh", o, false),
-        Target::Tvos => apple_script_os(p, o, false, "tvos"),
-        Target::Watchos => apple_script_os(p, o, false, "watchos"),
-        Target::Visionos => apple_script_os(p, o, false, "visionos"),
-        Target::Android => apple_script(p, "android-run.sh", o, false),
-        Target::Macos if o.bundle => apple_script(p, "macos-app.sh", o, false),
+        Target::Ios | Target::Tvos | Target::Watchos | Target::Visionos | Target::Android => {
+            apple_script(p, target, o, false)
+        }
+        Target::Macos if o.bundle => apple_script(p, Target::Macos, o, false),
         _ => {
             // Linux (on Linux) runs like macOS: the native binary.
             build(p, target, o)?;
@@ -353,12 +351,12 @@ fn build_target(p: &Project, target: Target, o: &Options) -> Result<(), String> 
             );
             Ok(())
         }
-        Target::Macos => apple_script(p, "macos-app.sh", o, true),
-        Target::Ios => apple_script(p, "ios-run.sh", o, true),
-        Target::Tvos => apple_script_os(p, o, true, "tvos"),
-        Target::Watchos => apple_script_os(p, o, true, "watchos"),
-        Target::Visionos => apple_script_os(p, o, true, "visionos"),
-        Target::Android => apple_script(p, "android-run.sh", o, true),
+        Target::Macos
+        | Target::Ios
+        | Target::Tvos
+        | Target::Watchos
+        | Target::Visionos
+        | Target::Android => apple_script(p, target, o, true),
     }
 }
 
@@ -438,59 +436,47 @@ fn spawn(
         .map_err(|e| format!("could not start the app: {e}"))
 }
 
-/// Runs an embedded bundling script (`ios-run.sh`, `macos-app.sh`).
-fn apple_script(p: &Project, script: &str, o: &Options, build_only: bool) -> Result<(), String> {
-    let status = apple_command(p, script, o, build_only, &[])?
+/// Runs an embedded bundling script (`ios-run.sh`, `macos-app.sh`, `android-run.sh`).
+fn apple_script(p: &Project, target: Target, o: &Options, build_only: bool) -> Result<(), String> {
+    let status = apple_command(p, target, o, build_only, &[])?
         .status()
         .map_err(|e| e.to_string())?;
-    status
-        .success()
-        .then_some(())
-        .ok_or_else(|| format!("{script} failed"))
-}
-
-/// The iOS script for another UIKit platform (`PRISM_OS=tvos`).
-fn apple_script_os(p: &Project, o: &Options, build_only: bool, os: &str) -> Result<(), String> {
-    let status = apple_command(
-        p,
-        "ios-run.sh",
-        o,
-        build_only,
-        &[("PRISM_OS", os.to_string())],
-    )?
-    .status()
-    .map_err(|e| e.to_string())?;
-    status
-        .success()
-        .then_some(())
-        .ok_or_else(|| format!("ios-run.sh ({os}) failed"))
+    status.success().then_some(()).ok_or_else(|| match target {
+        Target::Macos => "macos-app.sh failed".into(),
+        Target::Android => "android-run.sh failed".into(),
+        Target::Ios => "ios-run.sh failed".into(),
+        _ => format!("ios-run.sh ({}) failed", os_name(target)),
+    })
 }
 
 fn apple_command(
     p: &Project,
-    script: &str,
+    target: Target,
     o: &Options,
     build_only: bool,
     env: &[(&str, String)],
 ) -> Result<Command, String> {
     let platform = embedded::extract(&p.target_dir)?;
-    let mut cmd = Command::new("bash");
-    let bundle_id = if script == "android-run.sh" {
-        p.android_package()
-    } else {
-        &p.bundle_id
+    let script = match target {
+        Target::Macos => "macos-app.sh",
+        Target::Android => "android-run.sh",
+        _ => "ios-run.sh",
     };
+    let mut cmd = Command::new("bash");
     cmd.arg(platform.join("scripts").join(script))
         .arg(&p.package)
         .current_dir(&p.root)
         .env("PRISM_PROJECT", &p.root)
         .env("PRISM_PLATFORM", &platform)
-        .env("PRISM_BUNDLE_ID", bundle_id)
+        .env("PRISM_BUNDLE_ID", p.bundle_id_for(target))
         .env("PRISM_APP_NAME", &p.name)
         .env("PRISM_VERSION", &p.version);
+    if matches!(target, Target::Tvos | Target::Watchos | Target::Visionos) {
+        cmd.env("PRISM_OS", os_name(target));
+    }
     // The scripts' cargo builds, Swift compiles and MinimumOSVersion.
     p.deployment_env(&mut cmd);
-    if script == "android-run.sh" {
+    if target == Target::Android {
         cmd.env("PRISM_BUILD", p.version_code()?.to_string());
         if o.aab {
             cmd.env("PRISM_ANDROID_AAB", "1");
@@ -515,7 +501,7 @@ fn apple_command(
         cmd.env("PRISM_DIST", "developer-id");
     }
     if build_only {
-        cmd.arg(if script == "macos-app.sh" {
+        cmd.arg(if target == Target::Macos {
             "--no-open"
         } else {
             "--no-launch"
@@ -596,7 +582,7 @@ fn apple_command(
         cmd.env("PRISM_TEAM", team);
     }
     match (&o.device, &o.sim) {
-        (Some(d), _) if script == "android-run.sh" => {
+        (Some(d), _) if target == Target::Android => {
             cmd.env("PRISM_SERIAL", d);
         }
         (Some(d), _) => {
@@ -606,7 +592,7 @@ fn apple_command(
             cmd.env("PRISM_SIM", s);
         }
         // Prism.toml's defaults are the [ios] section's.
-        (None, None) if script == "android-run.sh" => {}
+        (None, None) if target == Target::Android => {}
         (None, None) => {
             if let Some(d) = &p.device {
                 cmd.env("PRISM_DEVICE", d);
@@ -760,48 +746,73 @@ mod tests {
     }
 
     #[test]
-    fn android_package_override_applies_only_to_android_commands() {
-        let target_dir = temp_dir::TempDir::new("android-pkg-cmd");
+    fn platform_bundle_id_overrides_apply_to_each_target_and_fall_back() {
+        let target_dir = temp_dir::TempDir::new("platform-bundle-ids");
         let mut p = linux::tests::project();
-        p.bundle_id = "com.example.myApp".into();
-        p.android_package = Some("com.example.my_app".into());
+        p.bundle_id = "com.example.shared".into();
         p.target_dir = target_dir.to_path_buf();
         let o = Options::default();
 
-        // Android gets the `[android] package` override.
-        let android_cmd = apple_command(&p, "android-run.sh", &o, false, &[]).unwrap();
-        assert_eq!(
-            env_of(&android_cmd, "PRISM_BUNDLE_ID").as_deref(),
-            Some("com.example.my_app")
+        // Without overrides, every target falls back to `[app] bundle_id`.
+        for target in [
+            Target::Ios,
+            Target::Macos,
+            Target::Tvos,
+            Target::Watchos,
+            Target::Visionos,
+            Target::Android,
+        ] {
+            let cmd = apple_command(&p, target, &o, false, &[]).unwrap();
+            assert_eq!(
+                env_of(&cmd, "PRISM_BUNDLE_ID").as_deref(),
+                Some("com.example.shared"),
+                "{target:?}"
+            );
+        }
+        let win_default = windows::app_env(&p);
+        assert!(
+            win_default
+                .iter()
+                .any(|(k, v)| *k == "PRISM_BUNDLE_ID" && v == "com.example.shared"),
+            "{win_default:?}"
         );
 
-        // Apple platforms keep `[app] bundle_id`.
-        let ios_cmd = apple_command(&p, "ios-run.sh", &o, false, &[]).unwrap();
-        assert_eq!(
-            env_of(&ios_cmd, "PRISM_BUNDLE_ID").as_deref(),
-            Some("com.example.myApp")
-        );
-        let macos_cmd = apple_command(&p, "macos-app.sh", &o, true, &[]).unwrap();
-        assert_eq!(
-            env_of(&macos_cmd, "PRISM_BUNDLE_ID").as_deref(),
-            Some("com.example.myApp")
-        );
+        // With distinct per-platform overrides, each target receives its own ID.
+        p.bundle_ids.ios = Some("com.example.ios-app".into());
+        p.bundle_ids.macos = Some("com.example.mac-app".into());
+        p.bundle_ids.tvos = Some("com.example.tv-app".into());
+        p.bundle_ids.watchos = Some("com.example.watch-app".into());
+        p.bundle_ids.visionos = Some("com.example.vision-app".into());
+        p.bundle_ids.android = Some("com.example.android_app".into());
+        p.bundle_ids.windows = Some("com.example.win-app".into());
 
-        // Windows keeps `[app] bundle_id`.
+        for (target, expected_id, expected_os) in [
+            (Target::Ios, "com.example.ios-app", None),
+            (Target::Macos, "com.example.mac-app", None),
+            (Target::Tvos, "com.example.tv-app", Some("tvos")),
+            (Target::Watchos, "com.example.watch-app", Some("watchos")),
+            (Target::Visionos, "com.example.vision-app", Some("visionos")),
+            (Target::Android, "com.example.android_app", None),
+        ] {
+            let cmd = apple_command(&p, target, &o, target == Target::Macos, &[]).unwrap();
+            assert_eq!(
+                env_of(&cmd, "PRISM_BUNDLE_ID").as_deref(),
+                Some(expected_id),
+                "{target:?}"
+            );
+            assert_eq!(
+                env_of(&cmd, "PRISM_OS").as_deref(),
+                expected_os,
+                "{target:?}"
+            );
+        }
+
         let win_env = windows::app_env(&p);
         assert!(
             win_env
                 .iter()
-                .any(|(k, v)| *k == "PRISM_BUNDLE_ID" && v == "com.example.myApp"),
+                .any(|(k, v)| *k == "PRISM_BUNDLE_ID" && v == "com.example.win-app"),
             "{win_env:?}"
-        );
-
-        // Without `[android] package`, Android falls back to `[app] bundle_id`.
-        p.android_package = None;
-        let android_default = apple_command(&p, "android-run.sh", &o, false, &[]).unwrap();
-        assert_eq!(
-            env_of(&android_default, "PRISM_BUNDLE_ID").as_deref(),
-            Some("com.example.myApp")
         );
     }
 }

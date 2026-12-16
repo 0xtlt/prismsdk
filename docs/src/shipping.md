@@ -71,14 +71,15 @@ uses_encryption = false                          # answers App Store export comp
 description = "Counts things"                    # Linux packages
 
 [android]
-# package = "com.example.my_app"                   # optional Android applicationId (default: [app] bundle_id)
+# bundle_id = "com.example.my_app"                 # optional Android applicationId (alias: `package`; default: [app] bundle_id)
 track = "internal"                               # internal, alpha, beta, production
 
 [linux]
+# bundle_id = "com.example.my-linux-app"           # optional per-platform override (every platform section supports `bundle_id`)
 maintainer = "Jane Doe <jane@example.com>"
 ```
 
-These values end up in file names, launchers, manifests and package metadata, so `prism` checks them before building. `[app] package` takes letters, digits, `_` and `-`. `bundle_id` takes two or more dot-separated words of those characters, at most 255 bytes (`com.example.app`). `[android] package`, when set, overrides `bundle_id` on Android (manifest, `google-services.json` matching, Play publishing) and takes two or more dot-separated segments starting with a letter, of letters, digits and `_`, at most 255 bytes (`com.example.my_app`). On Linux, `name`, `description` and `linux.maintainer` are one line each, and `build` takes letters, digits, `.`, `+` and `~`.
+These values end up in file names, launchers, manifests and package metadata, so `prism` checks them before building. `[app] package` takes letters, digits, `_` and `-`. `[app] bundle_id` (and optional per-platform `bundle_id` overrides under `[ios]`, `[macos]`, `[linux]`, `[windows]`, `[tvos]`, `[watchos]`, and `[visionos]`) takes two or more dot-separated words of those characters, at most 255 bytes (`com.example.app`). `[android] bundle_id` (or its alias `[android] package`; set only one) overrides `bundle_id` on Android (manifest, `google-services.json` matching, Play publishing) and takes two or more dot-separated segments starting with a letter, of letters, digits and `_`, at most 223 bytes (`com.example.my_app`), with no Java reserved keywords or `true`/`false`/`null` segments. On Linux, `name`, `description` and `linux.maintainer` are one line each, and `build` takes letters, digits, `.`, `+` and `~`.
 
 ### Google Play
 
