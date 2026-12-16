@@ -7,6 +7,14 @@ bumps the minor version). Every crate of the workspace shares one version.
 
 ## Unreleased
 
+## 0.7.5 (2026-12-16)
+
+Apps can now override `bundle_id` per platform in `Prism.toml` (including
+`[android] package`, #358, #359) and define named build flavors with
+`--flavor`, `[flavor.<name>]`, compile-time `[env]`, `default_store_flavor`,
+and `prism config` (#357, #360). No breaking change for valid manifests;
+`Prism.toml` parsing now fails fast with a diagnostic on unknown keys.
+
 ### Added
 
 - CLI: per-platform `bundle_id` overrides across `[ios]`, `[macos]`, `[android]`,

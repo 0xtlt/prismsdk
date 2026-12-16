@@ -152,7 +152,7 @@ dependencies = [
 
 [[package]]
 name = "axum-server"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "axum",
  "prismsdk",
@@ -350,7 +350,7 @@ checksum = "773648b94d0e5d620f64f280777445740e61fe701025087ec8b57f45c791888b"
 
 [[package]]
 name = "counter"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "prismsdk",
  "prismsdk-build",
@@ -358,7 +358,7 @@ dependencies = [
 
 [[package]]
 name = "counter-chart-island"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "prismsdk-island",
  "web-sys",
@@ -2163,7 +2163,7 @@ dependencies = [
 
 [[package]]
 name = "prismsdk"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "prismsdk-android",
  "prismsdk-core",
@@ -2181,7 +2181,7 @@ dependencies = [
 
 [[package]]
 name = "prismsdk-android"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "base64 0.22.1",
  "jni-sys",
@@ -2193,11 +2193,11 @@ dependencies = [
 
 [[package]]
 name = "prismsdk-apple-build"
-version = "0.7.4"
+version = "0.7.5"
 
 [[package]]
 name = "prismsdk-build"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "png",
  "prismsdk-apple-build",
@@ -2207,7 +2207,7 @@ dependencies = [
 
 [[package]]
 name = "prismsdk-cli"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "base64 0.22.1",
  "brotli",
@@ -2226,7 +2226,7 @@ dependencies = [
 
 [[package]]
 name = "prismsdk-core"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "gltf-json",
  "hmac 0.12.1",
@@ -2238,7 +2238,7 @@ dependencies = [
 
 [[package]]
 name = "prismsdk-db"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "libsqlite3-sys",
  "prismsdk-core",
@@ -2248,7 +2248,7 @@ dependencies = [
 
 [[package]]
 name = "prismsdk-http"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "getrandom 0.3.4",
  "prismsdk-core",
@@ -2259,7 +2259,7 @@ dependencies = [
 
 [[package]]
 name = "prismsdk-ios"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "block2",
  "dispatch2",
@@ -2276,7 +2276,7 @@ dependencies = [
 
 [[package]]
 name = "prismsdk-island"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "js-sys",
  "serde",
@@ -2287,7 +2287,7 @@ dependencies = [
 
 [[package]]
 name = "prismsdk-linux"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "glow",
  "gtk4",
@@ -2302,7 +2302,7 @@ dependencies = [
 
 [[package]]
 name = "prismsdk-macos"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "block2",
  "dispatch2",
@@ -2319,7 +2319,7 @@ dependencies = [
 
 [[package]]
 name = "prismsdk-native"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "dispatch2",
  "glow",
@@ -2335,7 +2335,7 @@ dependencies = [
 
 [[package]]
 name = "prismsdk-push"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",
@@ -2353,14 +2353,14 @@ dependencies = [
 
 [[package]]
 name = "prismsdk-testing"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "prismsdk-core",
 ]
 
 [[package]]
 name = "prismsdk-ui"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "prismsdk-core",
  "prismsdk-testing",
@@ -2370,7 +2370,7 @@ dependencies = [
 
 [[package]]
 name = "prismsdk-watchos"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "dispatch2",
  "prismsdk-apple-build",
@@ -2381,7 +2381,7 @@ dependencies = [
 
 [[package]]
 name = "prismsdk-web"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "axum",
  "flate2",
@@ -2397,7 +2397,7 @@ dependencies = [
 
 [[package]]
 name = "prismsdk-windows"
-version = "0.7.4"
+version = "0.7.5"
 dependencies = [
  "glow",
  "prismsdk-build",
