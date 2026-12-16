@@ -91,7 +91,9 @@ if [[ "${PRISM_RELEASE:-}" == 1 ]]; then PROFILE_DIR=release CARGO_FLAGS=(--rele
 # artifacts with `prism run macos` that way.
 FEATURES=()
 [[ -n "${PRISM_FEATURES:-}" ]] && FEATURES=(--features "$PRISM_FEATURES")
-OUT="$TARGET_DIR/android/$PROFILE_DIR"
+FLAVOR_DIR=""
+[[ -n "${PRISM_FLAVOR:-}" ]] && FLAVOR_DIR="/flavors/$PRISM_FLAVOR"
+OUT="$TARGET_DIR/android$FLAVOR_DIR/$PROFILE_DIR"
 STAGE="$OUT/stage"
 ABI="${PRISM_ANDROID_ABI:-arm64-v8a}"
 case "$ABI" in

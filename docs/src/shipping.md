@@ -62,6 +62,8 @@ The crates are published to crates.io in dependency order; see
 
 Versions come from `Prism.toml`. `[app] version` is the version people see. `[app] build` is the build number: `CFBundleVersion` on Apple platforms, `versionCode` on Android (or `[android] version_code`), the Debian revision on Linux, and the fourth part of the executable's version on Windows. Each upload needs a higher build number. An MSIX's version is `[app] version` with 0 as its fourth part (`1.2.0.0`, as the Microsoft Store requires), so each MSIX release needs a higher `[app] version`.
 
+If your `Prism.toml` defines `[flavor.*]` tables (see [Build flavors](cli.md#build-flavors)), pass `--flavor <name>` (or set `[app] default_store_flavor = "prod"`) when running store builds (`--store`, `prism build android --aab`, `prism run android --aab`) or `prism publish`. Flavored packages are written under `target/<platform>/flavors/<name>/`, and store builds reject `apns_environment = "development"` (when Apple push is enabled) or non-empty `[network] allow_http_dev`.
+
 ```toml
 [app]
 version = "1.2.0"

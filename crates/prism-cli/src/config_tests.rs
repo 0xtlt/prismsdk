@@ -771,3 +771,878 @@ bundle_id = "com.example.vision-app"
         }
     }
 }
+
+#[test]
+fn flavor_merge_recursively_merges_tables_and_replaces_scalars_and_arrays() {
+    let dir = TempDir::new("flavor-merge");
+    let prism_toml = r#"
+[app]
+name = "My App Dev"
+bundle_id = "com.example.app.dev"
+build = 1
+
+[push]
+enabled = true
+apns_environment = "development"
+
+[network]
+allow_http = ["dev.local", "shared.local"]
+allow_http_dev = ["192.168.1.20"]
+
+[env]
+API_URL = "http://localhost:8080"
+SHARED_FLAG = "true"
+
+[flavor.prod]
+app.name = "My App"
+app.bundle_id = "com.example.app"
+app.build = 42
+push.apns_environment = "production"
+network.allow_http = ["cdn.local"]
+network.allow_http_dev = []
+
+[flavor.prod.env]
+API_URL = "https://api.example.com"
+PROD_ONLY = "1"
+"#;
+    write(&dir, "Cargo.toml", CARGO);
+    write(&dir, "src/lib.rs", "");
+    write(&dir, "Prism.toml", prism_toml);
+
+    // Base (no flavor) keeps base values.
+    let base = Project::load_with_options(&dir, None, None, super::FlavorMode::Normal).unwrap();
+    assert_eq!(base.flavor, None);
+    assert_eq!(base.available_flavors, ["prod"]);
+    assert_eq!(base.name, "My App Dev");
+    assert_eq!(base.bundle_id, "com.example.app.dev");
+    assert_eq!(base.build.as_deref(), Some("1"));
+    assert_eq!(base.version_code().unwrap(), 1);
+    assert_eq!(base.push.as_deref(), Some("development"));
+    assert_eq!(base.http_hosts, ["dev.local", "shared.local"]);
+    assert_eq!(base.http_hosts_dev, ["192.168.1.20"]);
+    assert_eq!(
+        base.env.get("API_URL").map(String::as_str),
+        Some("http://localhost:8080")
+    );
+    assert_eq!(
+        base.env.get("SHARED_FLAG").map(String::as_str),
+        Some("true")
+    );
+    assert!(!base.env.contains_key("PROD_ONLY"));
+
+    // Prod flavor merges tables recursively and replaces scalars and arrays.
+    let prod =
+        Project::load_with_options(&dir, Some("prod"), None, super::FlavorMode::Normal).unwrap();
+    assert_eq!(prod.flavor.as_deref(), Some("prod"));
+    assert_eq!(prod.name, "My App");
+    assert_eq!(prod.bundle_id, "com.example.app");
+    assert_eq!(prod.build.as_deref(), Some("42"));
+    // Derived version_code uses the merged build value.
+    assert_eq!(prod.version_code().unwrap(), 42);
+    // push.enabled = true is inherited from base while apns_environment is overridden.
+    assert_eq!(prod.push.as_deref(), Some("production"));
+    // Arrays replace rather than concatenate.
+    assert_eq!(prod.http_hosts, ["cdn.local"]);
+    assert!(prod.http_hosts_dev.is_empty());
+    // [env] merges key-by-key.
+    assert_eq!(
+        prod.env.get("API_URL").map(String::as_str),
+        Some("https://api.example.com")
+    );
+    assert_eq!(
+        prod.env.get("SHARED_FLAG").map(String::as_str),
+        Some("true")
+    );
+    assert_eq!(prod.env.get("PROD_ONLY").map(String::as_str), Some("1"));
+
+    // Resolved TOML strips [flavor.*] and is valid standalone Prism.toml.
+    let rendered = prod.resolved_toml().unwrap();
+    assert!(!rendered.contains("[flavor"), "{rendered}");
+    assert!(
+        rendered.contains("bundle_id = \"com.example.app\""),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("API_URL = \"https://api.example.com\""),
+        "{rendered}"
+    );
+    let reparsed: super::Manifest = toml::from_str(&rendered).unwrap();
+    assert_eq!(
+        reparsed.app.as_ref().and_then(|a| a.bundle_id.as_deref()),
+        Some("com.example.app")
+    );
+}
+
+#[test]
+fn merge_happens_before_derived_defaults() {
+    let dir = TempDir::new("flavor-defaults");
+    let prism_toml = r#"
+[flavor.beta]
+app.package = "beta_pkg"
+"#;
+    write(&dir, "Cargo.toml", CARGO);
+    write(&dir, "src/lib.rs", "");
+    write(&dir, "Prism.toml", prism_toml);
+
+    let beta =
+        Project::load_with_options(&dir, Some("beta"), None, super::FlavorMode::Normal).unwrap();
+    assert_eq!(beta.package, "beta_pkg");
+    assert_eq!(beta.name, "Beta_pkg");
+    assert_eq!(beta.bundle_id, "dev.prism.beta-pkg");
+}
+
+#[test]
+fn strict_validation_checks_base_and_unselected_flavors() {
+    let dir = TempDir::new("flavor-strict");
+    write(&dir, "Cargo.toml", CARGO);
+    write(&dir, "src/lib.rs", "");
+
+    // Typo in unselected [flavor.prod] fails even when loading base (no --flavor).
+    write(
+        &dir,
+        "Prism.toml",
+        r#"
+[app]
+name = "My App"
+
+[flavor.prod]
+push.apns_env = "production"
+"#,
+    );
+    let err = Project::load_with_options(&dir, None, None, super::FlavorMode::Normal)
+        .err()
+        .unwrap();
+    assert!(
+        err.contains("[flavor.prod]") && err.contains("apns_env"),
+        "{err}"
+    );
+
+    // Semantic error in unselected flavor fails on load.
+    write(
+        &dir,
+        "Prism.toml",
+        r#"
+[app]
+name = "My App"
+
+[flavor.prod]
+app.bundle_id = "not a bundle id"
+"#,
+    );
+    let err = Project::load_with_options(&dir, None, None, super::FlavorMode::Normal)
+        .err()
+        .unwrap();
+    assert!(
+        err.contains("[flavor.prod]") && err.contains("bundle_id"),
+        "{err}"
+    );
+
+    // Unknown field in base fails.
+    write(&dir, "Prism.toml", "[app]\nnmae = \"Typo\"\n");
+    let err = Project::load_with_options(&dir, None, None, super::FlavorMode::Normal)
+        .err()
+        .unwrap();
+    assert!(err.contains("nmae"), "{err}");
+
+    // Nested [flavor.<name>.flavor] is explicitly rejected.
+    write(
+        &dir,
+        "Prism.toml",
+        r#"
+[app]
+name = "My App"
+
+[flavor.prod.flavor.nested]
+app.name = "Nested"
+"#,
+    );
+    let err = Project::load_with_options(&dir, None, None, super::FlavorMode::Normal)
+        .err()
+        .unwrap();
+    assert!(
+        err.contains("nested") && err.contains("[flavor.prod.flavor]"),
+        "{err}"
+    );
+
+    // default_store_flavor inside a flavor is rejected.
+    write(
+        &dir,
+        "Prism.toml",
+        r#"
+[app]
+name = "My App"
+
+[flavor.prod]
+app.default_store_flavor = "prod"
+"#,
+    );
+    let err = Project::load_with_options(&dir, None, None, super::FlavorMode::Normal)
+        .err()
+        .unwrap();
+    assert!(err.contains("default_store_flavor"), "{err}");
+
+    // PRISM_FLAVOR cannot be set in [env].
+    write(&dir, "Prism.toml", "[env]\nPRISM_FLAVOR = \"prod\"\n");
+    let err = Project::load_with_options(&dir, None, None, super::FlavorMode::Normal)
+        .err()
+        .unwrap();
+    assert!(err.contains("PRISM_FLAVOR"), "{err}");
+}
+
+#[test]
+fn flavor_resolution_unknown_and_store_safety() {
+    let dir = TempDir::new("flavor-store");
+    write(&dir, "Cargo.toml", CARGO);
+    write(&dir, "src/lib.rs", "");
+
+    // 1. Zero-flavor project stays backward compatible on Store mode.
+    write(
+        &dir,
+        "Prism.toml",
+        r#"
+[push]
+enabled = true
+apns_environment = "development"
+
+[network]
+allow_http_dev = ["192.168.1.20"]
+"#,
+    );
+    let zero = Project::load_with_options(&dir, None, None, super::FlavorMode::Store).unwrap();
+    assert_eq!(zero.flavor, None);
+    let warnings = zero.check_store_safety(crate::Target::Ios, false).unwrap();
+    assert_eq!(warnings.len(), 1);
+    assert!(warnings[0].contains("apns_environment"), "{warnings:?}");
+    // Unknown flavor on zero-flavor project still errors cleanly.
+    let err = Project::load_with_options(&dir, Some("prod"), None, super::FlavorMode::Normal)
+        .err()
+        .unwrap();
+    assert!(
+        err.contains("unknown flavor") && err.contains("no [flavor.*]"),
+        "{err}"
+    );
+
+    // 2. default_store_flavor referencing an undeclared flavor fails on load.
+    write(
+        &dir,
+        "Prism.toml",
+        r#"
+[app]
+default_store_flavor = "missing"
+
+[flavor.prod]
+app.name = "Prod"
+"#,
+    );
+    let err = Project::load_with_options(&dir, None, None, super::FlavorMode::Normal)
+        .err()
+        .unwrap();
+    assert!(
+        err.contains("default_store_flavor") && err.contains("missing") && err.contains("prod"),
+        "{err}"
+    );
+
+    // 3. Flavor-defined project without default_store_flavor fails on Store mode.
+    write(
+        &dir,
+        "Prism.toml",
+        r#"
+[push]
+enabled = true
+apns_environment = "development"
+
+[network]
+allow_http_dev = ["192.168.1.20"]
+
+[flavor.dev]
+app.name = "Dev"
+
+[flavor.leaky]
+push.apns_environment = "production"
+
+[flavor.prod]
+push.apns_environment = "production"
+network.allow_http_dev = []
+"#,
+    );
+    let err = Project::load_with_options(&dir, None, None, super::FlavorMode::Store)
+        .err()
+        .unwrap();
+    assert!(
+        err.contains("dev, leaky, prod")
+            && err.contains("--flavor")
+            && err.contains("default_store_flavor"),
+        "{err}"
+    );
+
+    // Unknown flavor lists available flavors.
+    let err = Project::load_with_options(&dir, Some("qa"), None, super::FlavorMode::Normal)
+        .err()
+        .unwrap();
+    assert!(
+        err.contains("qa") && err.contains("dev, leaky, prod"),
+        "{err}"
+    );
+
+    // --flavor beats PRISM_FLAVOR.
+    let cli_wins =
+        Project::load_with_options(&dir, Some("dev"), Some("prod"), super::FlavorMode::Store)
+            .unwrap();
+    assert_eq!(cli_wins.flavor.as_deref(), Some("dev"));
+    // dev has apns_environment = "development" -> hard error on iOS store build.
+    let err = cli_wins
+        .check_store_safety(crate::Target::Ios, false)
+        .unwrap_err();
+    assert!(err.contains("apns_environment"), "{err}");
+
+    // leaky has apns = "production" but non-empty allow_http_dev -> hard error.
+    let leaky =
+        Project::load_with_options(&dir, Some("leaky"), None, super::FlavorMode::Store).unwrap();
+    let err = leaky
+        .check_store_safety(crate::Target::Ios, false)
+        .unwrap_err();
+    assert!(
+        err.contains("allow_http_dev") && err.contains("192.168.1.20"),
+        "{err}"
+    );
+    let err = leaky
+        .check_store_safety(crate::Target::Android, false)
+        .unwrap_err();
+    assert!(err.contains("allow_http_dev"), "{err}");
+
+    // prod passes both iOS and Android store checks.
+    let prod =
+        Project::load_with_options(&dir, None, Some("prod"), super::FlavorMode::Store).unwrap();
+    assert_eq!(prod.flavor.as_deref(), Some("prod"));
+    assert!(
+        prod.check_store_safety(crate::Target::Ios, false)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        prod.check_store_safety(crate::Target::Android, false)
+            .unwrap()
+            .is_empty()
+    );
+
+    // 4. default_store_flavor resolves automatically in Store mode, not in Normal mode.
+    write(
+        &dir,
+        "Prism.toml",
+        r#"
+[app]
+default_store_flavor = "prod"
+
+[push]
+enabled = true
+apns_environment = "development"
+
+[network]
+allow_http_dev = ["192.168.1.20"]
+
+[flavor.prod]
+push.apns_environment = "production"
+network.allow_http_dev = []
+"#,
+    );
+    let normal = Project::load_with_options(&dir, None, None, super::FlavorMode::Normal).unwrap();
+    assert_eq!(normal.flavor, None);
+    let store = Project::load_with_options(&dir, None, None, super::FlavorMode::Store).unwrap();
+    assert_eq!(store.flavor.as_deref(), Some("prod"));
+    assert!(
+        store
+            .check_store_safety(crate::Target::Ios, false)
+            .unwrap()
+            .is_empty()
+    );
+    // Resolved TOML strips default_store_flavor so output is standalone valid TOML.
+    let rendered = store.resolved_toml().unwrap();
+    assert!(!rendered.contains("default_store_flavor"), "{rendered}");
+}
+
+#[test]
+fn env_warnings_detect_shadowing_and_secrets_without_leaking_values() {
+    let mut env = std::collections::BTreeMap::new();
+    env.insert("API_URL".into(), "https://api.example.com".into());
+    env.insert("CLIENT_SECRET".into(), "super-secret-value".into());
+    env.insert("SIGNING_PRIVATE_KEY".into(), "pem-bytes".into());
+    env.insert("DB_PASSWORD".into(), "hunter2".into());
+    env.insert("AUTH_TOKEN".into(), "tok-12345".into());
+    env.insert("STRIPE_API_KEY".into(), "sk_test_xyz".into());
+
+    let warnings = super::env_warnings(&env, |k| {
+        (k == "API_URL").then(|| "http://shell.local".into())
+    });
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.contains("API_URL") && w.contains("overrides")),
+        "{warnings:?}"
+    );
+    for key in [
+        "CLIENT_SECRET",
+        "SIGNING_PRIVATE_KEY",
+        "DB_PASSWORD",
+        "AUTH_TOKEN",
+        "STRIPE_API_KEY",
+    ] {
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.contains(key) && w.contains("looks like a secret")),
+            "{key}: {warnings:?}"
+        );
+    }
+    // Never print values in warnings.
+    for w in &warnings {
+        assert!(!w.contains("super-secret-value"), "{w}");
+        assert!(!w.contains("hunter2"), "{w}");
+        assert!(!w.contains("tok-12345"), "{w}");
+        assert!(!w.contains("sk_test_xyz"), "{w}");
+        assert!(!w.contains("http://shell.local"), "{w}");
+    }
+}
+
+#[test]
+fn startup_banner_and_artifact_isolation_paths() {
+    let mut p = crate::linux::tests::project();
+    assert_eq!(
+        p.startup_banner(crate::Target::Ios),
+        "prism: bundle_id=com.example.app"
+    );
+    assert_eq!(
+        crate::publish::package_path(&p, crate::Target::Ios, false),
+        std::path::PathBuf::from("/w/target/ios/iphoneos/My App.ipa")
+    );
+    assert_eq!(
+        crate::publish::package_path(&p, crate::Target::Android, false),
+        std::path::PathBuf::from("/w/target/android/release/My App.aab")
+    );
+    assert_eq!(
+        crate::publish::package_path(&p, crate::Target::Macos, false),
+        std::path::PathBuf::from("/w/target/macos/My App.pkg")
+    );
+    assert_eq!(
+        crate::islands::out_dir(&p, true),
+        std::path::PathBuf::from("/w/target/prism/islands/release")
+    );
+
+    assert!(!p.should_announce(false));
+    assert!(p.should_announce(true));
+
+    p.flavor = Some("prod".into());
+    p.push = Some("production".into());
+    p.env
+        .insert("API_URL".into(), "https://api.example.com".into());
+    p.env
+        .insert("SENTRY_DSN".into(), "https://sentry.example.com".into());
+    assert!(p.should_announce(false));
+
+    let banner = p.startup_banner(crate::Target::Ios);
+    assert_eq!(
+        banner,
+        "prism: flavor=prod bundle_id=com.example.app apns_environment=production env=[API_URL, SENTRY_DSN]"
+    );
+    assert!(!banner.contains("https://"), "{banner}");
+
+    p.bundle_ids.android = Some("com.example.android_app".into());
+    assert_eq!(
+        p.startup_banner(crate::Target::Android),
+        "prism: flavor=prod bundle_id=com.example.android_app apns_environment=production env=[API_URL, SENTRY_DSN]"
+    );
+
+    assert_eq!(
+        crate::publish::package_path(&p, crate::Target::Ios, false),
+        std::path::PathBuf::from("/w/target/ios/flavors/prod/iphoneos/My App.ipa")
+    );
+    assert_eq!(
+        crate::publish::package_path(&p, crate::Target::Android, false),
+        std::path::PathBuf::from("/w/target/android/flavors/prod/release/My App.aab")
+    );
+    assert_eq!(
+        crate::publish::package_path(&p, crate::Target::Macos, false),
+        std::path::PathBuf::from("/w/target/macos/flavors/prod/My App.pkg")
+    );
+    assert_eq!(
+        crate::islands::out_dir(&p, true),
+        std::path::PathBuf::from("/w/target/prism/islands/flavors/prod/release")
+    );
+    assert_eq!(
+        p.platform_out_dir("windows"),
+        std::path::PathBuf::from("/w/target/windows/flavors/prod")
+    );
+    assert_eq!(
+        p.platform_out_dir("linux"),
+        std::path::PathBuf::from("/w/target/linux/flavors/prod")
+    );
+
+    let linux_args = crate::linux::docker_args(
+        &p,
+        Path::new("/w/target/prism/platform"),
+        Path::new("/real/linux/flavors/prod"),
+    )
+    .unwrap();
+    let linux_line = linux_args.join(" ");
+    assert!(linux_line.contains("-e PRISM_FLAVOR=prod"), "{linux_line}");
+    assert!(
+        linux_line.contains("-e API_URL=https://api.example.com"),
+        "{linux_line}"
+    );
+}
+
+#[test]
+fn counter_example_prism_toml_loads_under_strict_schema() {
+    let counter_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/counter");
+    let p = Project::load(&counter_root).unwrap();
+    assert_eq!(p.package, "counter");
+    assert_eq!(p.bundle_id, "dev.prism.counter");
+    assert!(p.available_flavors.is_empty());
+    assert!(p.check_store_safety(crate::Target::Ios, false).is_ok());
+}
+
+#[test]
+fn flavors_integrate_per_platform_bundle_ids_and_warn_on_inherited_overrides() {
+    use crate::Target;
+
+    let dir = TempDir::new("flavor-platform-ids");
+    write(&dir, "Cargo.toml", CARGO);
+    write(&dir, "src/lib.rs", "");
+
+    // Base sets [app] bundle_id plus [android] package and [ios] bundle_id.
+    // - `prod` changes [app] bundle_id and overrides [ios] bundle_id, but does NOT
+    //   override [android] package -> warns for [android] package only.
+    // - `clean` changes [app] bundle_id and overrides both [ios] and [android] -> no warnings.
+    // - `cleared` changes [app] bundle_id and clears both with "" -> falls back, no warnings.
+    // - `rename_only` does not change [app] bundle_id -> no warnings.
+    write(
+        &dir,
+        "Prism.toml",
+        r#"
+[app]
+bundle_id = "com.example.dev"
+
+[ios]
+bundle_id = "com.example.ios-dev"
+
+[android]
+package = "com.example.dev_app"
+
+[flavor.prod]
+app.bundle_id = "com.example.prod"
+ios.bundle_id = "com.example.ios-prod"
+
+[flavor.clean]
+app.bundle_id = "com.example.prod"
+ios.bundle_id = "com.example.ios-prod"
+android.package = "com.example.prod_app"
+
+[flavor.cleared]
+app.bundle_id = "com.example.prod_all"
+ios.bundle_id = ""
+android.package = ""
+
+[flavor.rename_only]
+app.name = "Renamed Dev"
+"#,
+    );
+
+    let prod =
+        Project::load_with_options(&dir, Some("prod"), None, super::FlavorMode::Normal).unwrap();
+    assert_eq!(prod.bundle_id, "com.example.prod");
+    assert_eq!(prod.bundle_id_for(Target::Ios), "com.example.ios-prod");
+    assert_eq!(prod.android_package(), "com.example.dev_app");
+    assert_eq!(prod.config_warnings.len(), 1, "{:?}", prod.config_warnings);
+    assert!(
+        prod.config_warnings[0].contains("[android] package")
+            && prod.config_warnings[0].contains("com.example.dev_app")
+            && prod.config_warnings[0].contains("com.example.prod"),
+        "{:?}",
+        prod.config_warnings
+    );
+
+    let clean =
+        Project::load_with_options(&dir, Some("clean"), None, super::FlavorMode::Normal).unwrap();
+    assert_eq!(clean.android_package(), "com.example.prod_app");
+    assert!(
+        clean.config_warnings.is_empty(),
+        "{:?}",
+        clean.config_warnings
+    );
+
+    let cleared =
+        Project::load_with_options(&dir, Some("cleared"), None, super::FlavorMode::Normal).unwrap();
+    assert_eq!(cleared.bundle_id_for(Target::Ios), "com.example.prod_all");
+    assert_eq!(cleared.android_package(), "com.example.prod_all");
+    assert!(
+        cleared.config_warnings.is_empty(),
+        "{:?}",
+        cleared.config_warnings
+    );
+
+    let rename_only =
+        Project::load_with_options(&dir, Some("rename_only"), None, super::FlavorMode::Normal)
+            .unwrap();
+    assert!(
+        rename_only.config_warnings.is_empty(),
+        "{:?}",
+        rename_only.config_warnings
+    );
+
+    // Setting [android] package in base and [android] bundle_id in a flavor
+    // leaves both non-empty after merge -> rejected.
+    write(
+        &dir,
+        "Prism.toml",
+        r#"
+[android]
+package = "com.example.base_app"
+
+[flavor.prod]
+android.bundle_id = "com.example.prod_app"
+"#,
+    );
+    let err = Project::load_with_options(&dir, None, None, super::FlavorMode::Normal)
+        .err()
+        .unwrap();
+    assert!(
+        err.contains("[flavor.prod]")
+            && err.contains("[android]")
+            && err.contains("bundle_id")
+            && err.contains("package"),
+        "{err}"
+    );
+}
+
+#[test]
+fn backward_compatible_toml_value_forms_load_in_base_and_flavors() {
+    let dir = TempDir::new("compat-forms");
+    write(&dir, "Cargo.toml", CARGO);
+    write(&dir, "src/lib.rs", "");
+    write(
+        &dir,
+        "Prism.toml",
+        r#"
+[app]
+uses_encryption = "false"
+orientations = "portrait"
+build = "7"
+
+[ios]
+icloud = "true"
+sign_in_with_apple = "false"
+associated_domains = "webcredentials:example.com"
+deployment_target = 18
+
+[macos]
+deployment_target = 14.0
+
+[push]
+enabled = "true"
+apns_environment = "development"
+
+[store]
+enabled = "true"
+
+[privacy]
+tracking = "false"
+
+[privacy.apis]
+user_defaults = "CA92.1"
+
+[privacy.collected]
+email_address = "app_functionality"
+
+[network]
+allow_http = "preview.localhost"
+allow_http_dev = "192.168.1.20"
+
+[web]
+islands = "islands/chart"
+island_budget_kb = "40"
+
+[flavor.prod]
+app.uses_encryption = "true"
+app.orientations = "landscape"
+ios.deployment_target = 18.2
+web.island_budget_kb = "55.5"
+push.apns_environment = "production"
+network.allow_http_dev = ""
+"#,
+    );
+
+    let base = Project::load_with_options(&dir, None, None, super::FlavorMode::Normal).unwrap();
+    assert_eq!(base.uses_encryption, Some(false));
+    assert_eq!(base.ios_orientations(), ["UIInterfaceOrientationPortrait"]);
+    assert_eq!(base.build.as_deref(), Some("7"));
+    assert!(base.icloud);
+    assert!(!base.apple_sign_in);
+    assert_eq!(base.associated_domains, ["webcredentials:example.com"]);
+    assert_eq!(base.push.as_deref(), Some("development"));
+    assert!(base.store);
+    assert_eq!(base.http_hosts, ["preview.localhost"]);
+    assert_eq!(base.http_hosts_dev, ["192.168.1.20"]);
+    assert_eq!(base.islands, [dir.join("islands/chart")]);
+    assert_eq!(base.island_budget_kb, 40.0);
+    let dep = |p: &Project, var: &str| {
+        p.deployment_targets
+            .iter()
+            .find(|(k, _)| *k == var)
+            .unwrap()
+            .1
+            .clone()
+    };
+    assert_eq!(dep(&base, "IPHONEOS_DEPLOYMENT_TARGET"), "18");
+    assert_eq!(dep(&base, "MACOSX_DEPLOYMENT_TARGET"), "14.0");
+
+    let prod =
+        Project::load_with_options(&dir, Some("prod"), None, super::FlavorMode::Normal).unwrap();
+    assert_eq!(prod.uses_encryption, Some(true));
+    assert_eq!(prod.android_screen_orientation(), Some("userLandscape"));
+    assert_eq!(dep(&prod, "IPHONEOS_DEPLOYMENT_TARGET"), "18.2");
+    assert_eq!(prod.island_budget_kb, 55.5);
+    assert!(prod.http_hosts_dev.is_empty());
+}
+
+#[test]
+fn env_rejects_reserved_control_variable_names() {
+    let dir = TempDir::new("env-reserved");
+    write(&dir, "Cargo.toml", CARGO);
+    write(&dir, "src/lib.rs", "");
+
+    for key in [
+        "PRISM_FLAVOR",
+        "PRISM_HTTP_HOSTS",
+        "PRISM_BUNDLE_ID",
+        "prism_http_hosts",
+        "CARGO_TARGET_DIR",
+        "CARGO_ENCODED_RUSTFLAGS",
+        "cargo_home",
+        "RUSTFLAGS",
+        "rustflags",
+        "RUSTC",
+        "RUSTC_WRAPPER",
+        "rustc_workspace_wrapper",
+        "PATH",
+        "Path",
+        "path",
+    ] {
+        write(&dir, "Prism.toml", &format!("[env]\n{key} = \"x\"\n"));
+        let err = Project::load(&dir).err().unwrap_or_else(|| {
+            panic!("reserved env key {key} should be rejected");
+        });
+        assert!(
+            err.contains(key) || err.contains("PRISM_FLAVOR"),
+            "{key}: {err}"
+        );
+
+        write(
+            &dir,
+            "Prism.toml",
+            &format!("[flavor.prod.env]\n{key} = \"x\"\n"),
+        );
+        let err = Project::load(&dir).err().unwrap_or_else(|| {
+            panic!("reserved flavor env key {key} should be rejected");
+        });
+        assert!(err.contains("[flavor.prod]"), "{key}: {err}");
+    }
+
+    // Legitimate keys sharing substrings are still allowed.
+    write(
+        &dir,
+        "Prism.toml",
+        "[env]\nAPI_URL = \"https://api.example.com\"\nBASE_PATH = \"/v1\"\nMY_CARGO_ID = \"42\"\nMY_PRISM_FLAG = \"1\"\n",
+    );
+    let ok = Project::load(&dir).unwrap();
+    assert_eq!(ok.env.len(), 4);
+}
+
+#[test]
+fn store_safety_ignores_apns_environment_when_push_is_disabled() {
+    let dir = TempDir::new("push-disabled-store");
+    write(&dir, "Cargo.toml", CARGO);
+    write(&dir, "src/lib.rs", "");
+
+    // Push explicitly disabled (`enabled = false`) with apns_environment = "development".
+    write(
+        &dir,
+        "Prism.toml",
+        r#"
+[push]
+enabled = false
+apns_environment = "development"
+
+[flavor.prod]
+app.name = "Prod"
+"#,
+    );
+    let prod =
+        Project::load_with_options(&dir, Some("prod"), None, super::FlavorMode::Store).unwrap();
+    assert_eq!(prod.push, None);
+    assert!(
+        prod.check_store_safety(crate::Target::Ios, false)
+            .unwrap()
+            .is_empty()
+    );
+
+    // Push `enabled` omitted with apns_environment = "development" -> push is still disabled.
+    write(
+        &dir,
+        "Prism.toml",
+        r#"
+[push]
+apns_environment = "development"
+
+[flavor.prod]
+app.name = "Prod"
+"#,
+    );
+    let prod =
+        Project::load_with_options(&dir, Some("prod"), None, super::FlavorMode::Store).unwrap();
+    assert_eq!(prod.push, None);
+    assert!(
+        prod.check_store_safety(crate::Target::Ios, false)
+            .unwrap()
+            .is_empty()
+    );
+
+    // Zero-flavor project with push disabled does not warn either.
+    write(
+        &dir,
+        "Prism.toml",
+        "[push]\napns_environment = \"development\"\n",
+    );
+    let zero = Project::load_with_options(&dir, None, None, super::FlavorMode::Store).unwrap();
+    assert_eq!(zero.push, None);
+    assert!(
+        zero.check_store_safety(crate::Target::Ios, false)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn flavor_names_must_be_lowercase_ascii() {
+    let dir = TempDir::new("flavor-case");
+    write(&dir, "Cargo.toml", CARGO);
+    write(&dir, "src/lib.rs", "");
+
+    for bad in ["Prod", "PROD", "devA", "-prod", "_prod", "prod.1"] {
+        write(
+            &dir,
+            "Prism.toml",
+            &format!("[flavor.\"{bad}\"]\napp.name = \"X\"\n"),
+        );
+        let err = Project::load(&dir).err().unwrap_or_else(|| {
+            panic!("flavor name {bad:?} should be rejected");
+        });
+        assert!(err.contains("lowercase"), "{bad}: {err}");
+    }
+
+    write(
+        &dir,
+        "Prism.toml",
+        "[flavor.dev]\napp.name = \"D\"\n[flavor.beta-1]\napp.name = \"B\"\n[flavor.qa_2]\napp.name = \"Q\"\n[flavor.2026-prod]\napp.name = \"P\"\n",
+    );
+    let ok = Project::load(&dir).unwrap();
+    assert_eq!(ok.available_flavors, ["2026-prod", "beta-1", "dev", "qa_2"]);
+}

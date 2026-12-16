@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::Child;
 use std::time::{Duration, Instant, SystemTime};
 
-use crate::config::Project;
+use crate::config::{FlavorMode, Project};
 use crate::{Options, Target};
 
 pub fn dev(p: &Project, target: Target, o: &Options) -> Result<(), String> {
@@ -16,6 +16,7 @@ pub fn dev(p: &Project, target: Target, o: &Options) -> Result<(), String> {
     let _ = std::fs::write(&state, o.path.as_deref().unwrap_or("/"));
     let mut child: Option<Child> = None;
     let mut seen = snapshot(&p.workspace_root);
+    let mut first = true;
     loop {
         let started = Instant::now();
         let route = std::fs::read_to_string(&state).unwrap_or_else(|_| "/".into());
@@ -23,7 +24,25 @@ pub fn dev(p: &Project, target: Target, o: &Options) -> Result<(), String> {
             ("PRISM_DEV_STATE", state.display().to_string()),
             ("PRISM_PATH", route.clone()),
         ];
-        match restart(p, target, o, &env, &mut child) {
+        let reloaded = if first {
+            first = false;
+            Ok(None)
+        } else {
+            let env_flavor = std::env::var("PRISM_FLAVOR").ok();
+            let mode = if o.aab {
+                FlavorMode::Store
+            } else {
+                FlavorMode::Normal
+            };
+            Project::load_with_options(&p.root, o.flavor.as_deref(), env_flavor.as_deref(), mode)
+                .map(Some)
+        };
+        let result = match &reloaded {
+            Ok(Some(fresh)) => restart(fresh, target, o, &env, &mut child),
+            Ok(None) => restart(p, target, o, &env, &mut child),
+            Err(e) => Err(e.clone()),
+        };
+        match result {
             Ok(()) => eprintln!(
                 "\x1b[32mprism dev\x1b[0m: running on {route} ({:.1}s) — edit and save to restart",
                 started.elapsed().as_secs_f32()

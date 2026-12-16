@@ -115,10 +115,12 @@ pub fn island_tag(name: &str) -> String {
 
 /// Where the islands of a build go.
 pub fn out_dir(p: &Project, release: bool) -> PathBuf {
-    p.target_dir
-        .join("prism")
-        .join("islands")
-        .join(if release { "release" } else { "dev" })
+    let base = p.target_dir.join("prism").join("islands");
+    let base = match &p.flavor {
+        Some(flavor) => base.join("flavors").join(flavor),
+        None => base,
+    };
+    base.join(if release { "release" } else { "dev" })
 }
 
 /// Builds every island of the project. Returns the directory to serve
@@ -266,6 +268,7 @@ fn build_one(
         "prism-island-dev"
     };
     let mut cmd = Command::new("cargo");
+    p.apply_compile_env(&mut cmd);
     cmd.current_dir(&p.root)
         .args(["build", "--lib", "--target", TARGET, "--manifest-path"])
         .arg(dir.join("Cargo.toml"))

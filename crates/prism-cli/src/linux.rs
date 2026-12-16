@@ -76,6 +76,10 @@ pub fn docker_args(p: &Project, platform: &Path, out: &Path) -> Result<Vec<Strin
         format!("{REGISTRY_VOLUME}:/usr/local/cargo/registry"),
     ]);
     let project = in_container(&p.workspace_root, &p.root)?;
+    for (k, v) in p.compile_env_pairs() {
+        args.push("-e".into());
+        args.push(format!("{k}={v}"));
+    }
     let mut env = package_env(p);
     // Its own target dir: the host's (maybe a symlink) holds macOS builds.
     env.push(("CARGO_TARGET_DIR", "/out/target".into()));
@@ -101,11 +105,14 @@ pub fn docker_args(p: &Project, platform: &Path, out: &Path) -> Result<Vec<Strin
 pub fn build(p: &Project) -> Result<(), String> {
     let platform = crate::embedded::extract(&p.target_dir)?;
     if cfg!(target_os = "linux") {
+        let out = p.platform_out_dir("linux");
         let mut cmd = Command::new("bash");
+        p.apply_compile_env(&mut cmd);
         cmd.arg(platform.join("scripts/linux-package.sh"))
             .arg(&p.package)
             .current_dir(&p.root)
-            .env("PRISM_PROJECT", &p.root);
+            .env("PRISM_PROJECT", &p.root)
+            .env("PRISM_LINUX_OUT", &out);
         for (k, v) in package_env(p) {
             cmd.env(k, v);
         }
@@ -131,7 +138,7 @@ pub fn build(p: &Project) -> Result<(), String> {
             "docker build",
         )?;
     }
-    let out = p.target_dir.join("linux");
+    let out = p.platform_out_dir("linux");
     std::fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
     // Docker mounts real paths: target/ may be a symlink.
     let out = out.canonicalize().map_err(|e| e.to_string())?;
@@ -185,7 +192,10 @@ pub fn web_docker(p: &Project) -> Result<String, String> {
         "target\n**/target\n**/.prism-data\n.git\n",
     )
     .map_err(|e| e.to_string())?;
-    let tag = format!("{}:{}", p.package.replace('_', "-"), p.version);
+    let tag = match &p.flavor {
+        Some(flavor) => format!("{}:{}-{flavor}", p.package.replace('_', "-"), p.version),
+        None => format!("{}:{}", p.package.replace('_', "-"), p.version),
+    };
     // WASM islands: built here (target/ stays out of the context), passed
     // as the `islands` build context.
     let islands = crate::islands::build(p, true, true)?;
@@ -196,6 +206,13 @@ pub fn web_docker(p: &Project) -> Result<String, String> {
         "-t",
         &tag,
     ]);
+    if let Some(flavor) = &p.flavor {
+        cmd.args(["--build-arg", &format!("PRISM_FLAVOR={flavor}")]);
+    }
+    if !p.env.is_empty() {
+        let env_json = serde_json::to_string(&p.env).map_err(|e| e.to_string())?;
+        cmd.args(["--build-arg", &format!("PRISM_BUILD_ENV={env_json}")]);
+    }
     if let Some(dir) = islands {
         cmd.arg("--build-context")
             .arg(format!("islands={}", dir.display()));
@@ -250,6 +267,11 @@ pub(crate) mod tests {
             island_budget_kb: 40.,
             http_hosts: Vec::new(),
             http_hosts_dev: Vec::new(),
+            flavor: None,
+            available_flavors: Vec::new(),
+            env: Default::default(),
+            resolved_manifest: Default::default(),
+            config_warnings: Vec::new(),
         }
     }
 

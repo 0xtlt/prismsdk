@@ -74,9 +74,13 @@ fn creates_a_project_named_after_the_directory() {
         let v: serde_json::Value = serde_json::from_str(&read(&dir, f)).unwrap();
         assert!(v["hello"].is_string() && v["taps"]["other"].is_string() && v["tap"].is_string());
     }
-    // Prism.toml reads back with the generated values.
-    let c = crate::config::parse(&prism);
-    assert_eq!(c["app.version"], "0.1.0");
+    // Prism.toml loads cleanly through the real strict schema (`Project::load`).
+    let loaded = crate::config::Project::load(&dir).unwrap();
+    assert_eq!(loaded.package, "my_cool_app");
+    assert_eq!(loaded.name, "My Cool App");
+    assert_eq!(loaded.bundle_id, "dev.prism.my-cool-app");
+    assert_eq!(loaded.version, "0.1.0");
+    assert_eq!(loaded.languages, ["en", "fr"]);
     // Never overwrites.
     let err = create(dir.to_str().unwrap(), Some(repo())).unwrap_err();
     assert!(err.contains("already exists"), "{err}");
