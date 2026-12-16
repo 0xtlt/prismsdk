@@ -84,6 +84,11 @@ deployment_target = "17.0"    # oldest iOS/iPadOS (the default)
 [macos]                       # likewise [tvos] (17.0), [watchos] (10.0), [visionos] (26.0)
 deployment_target = "13.0"
 
+[android]
+# package = "com.example.counter_app"  # optional Android applicationId (default: [app] bundle_id)
+# version_code = 7                     # instead of [app] build
+# track = "internal"                   # `prism publish android` (internal, alpha, beta, production)
+
 [windows]
 publisher = "Example Ltd"     # the executable's CompanyName (default: Cargo.toml's first author)
 

@@ -211,6 +211,7 @@ pub(crate) mod tests {
             package: "my_app".into(),
             name: "My App".into(),
             bundle_id: "com.example.app".into(),
+            android_package: None,
             version: "1.2.0".into(),
             icon: Some("/w/examples/app/icon.png".into()),
             build: Some("7".into()),
@@ -277,5 +278,20 @@ pub(crate) mod tests {
         let mut outside = project();
         outside.icon = Some("/elsewhere/icon.png".into());
         assert!(docker_args(&outside, Path::new("/p"), Path::new("/o")).is_err());
+
+        // Setting `[android] package` does not change the Linux bundle ID.
+        let mut with_android = project();
+        with_android.android_package = Some("com.example.my_app".into());
+        let linux_line = docker_args(
+            &with_android,
+            Path::new("/w/target/prism/platform"),
+            Path::new("/real/linux"),
+        )
+        .unwrap()
+        .join(" ");
+        assert!(
+            linux_line.contains("-e PRISM_BUNDLE_ID=com.example.app"),
+            "{linux_line}"
+        );
     }
 }

@@ -162,7 +162,7 @@ fn android(p: &Project, aab: &Path, o: &PublishOptions) -> Result<(), String> {
         });
         println!("  native   {lib} ({pages})");
     }
-    info.check(&p.bundle_id)?;
+    info.check(p.android_package())?;
     if !info.native_libs.is_empty() && !info.debug_symbols {
         println!(
             "  note     no native debug symbols: Play Console's crashes show addresses, not function names (prism build android --aab adds them with the NDK)"
@@ -521,5 +521,40 @@ mod tests {
             ]),
             "xcrun altool --upload-package '/a b/App.ipa'"
         );
+    }
+
+    #[test]
+    fn android_package_used_for_play_and_bundle_id_for_apple() {
+        let mut p = crate::linux::tests::project();
+        p.bundle_id = "com.example.myApp".into();
+        p.android_package = Some("com.example.my_app".into());
+
+        // Apple publish still expects `[app] bundle_id`.
+        let o = PublishOptions::parse(&["--dry-run".into()]).unwrap();
+        assert_eq!(expected(&p, "7", &[], &o).bundle_id, "com.example.myApp");
+
+        // Google Play checks the AAB against `p.android_package()`.
+        let xml_android = r#"<manifest android:versionCode="7" android:versionName="1.2.0" package="com.example.my_app">
+  <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="36"/>"#;
+        let mut info = play::BundleInfo::from_manifest(xml_android).unwrap();
+        info.signer = Ok("CN=Upload".into());
+        assert_eq!(info.check(p.android_package()), Ok(()));
+
+        // A bundle built with the iOS bundle_id fails when `[android] package` overrides it.
+        let xml_ios = r#"<manifest android:versionCode="7" android:versionName="1.2.0" package="com.example.myApp">
+  <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="36"/>"#;
+        let mut mismatched = play::BundleInfo::from_manifest(xml_ios).unwrap();
+        mismatched.signer = Ok("CN=Upload".into());
+        let err = mismatched.check(p.android_package()).unwrap_err();
+        assert!(
+            err.contains("com.example.myApp")
+                && err.contains("com.example.my_app")
+                && err.contains("[android] package"),
+            "{err}"
+        );
+
+        // When `[android] package` is unset, Play checks against `[app] bundle_id`.
+        p.android_package = None;
+        assert_eq!(mismatched.check(p.android_package()), Ok(()));
     }
 }

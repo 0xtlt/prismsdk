@@ -71,13 +71,14 @@ uses_encryption = false                          # answers App Store export comp
 description = "Counts things"                    # Linux packages
 
 [android]
+# package = "com.example.my_app"                   # optional Android applicationId (default: [app] bundle_id)
 track = "internal"                               # internal, alpha, beta, production
 
 [linux]
 maintainer = "Jane Doe <jane@example.com>"
 ```
 
-These values end up in file names, launchers, manifests and package metadata, so `prism` checks them before building. `package` takes letters, digits, `_` and `-`. `bundle_id` takes two or more dot-separated words of those characters, at most 255 bytes (`com.example.app`). On Linux, `name`, `description` and `linux.maintainer` are one line each, and `build` takes letters, digits, `.`, `+` and `~`.
+These values end up in file names, launchers, manifests and package metadata, so `prism` checks them before building. `[app] package` takes letters, digits, `_` and `-`. `bundle_id` takes two or more dot-separated words of those characters, at most 255 bytes (`com.example.app`). `[android] package`, when set, overrides `bundle_id` on Android (manifest, `google-services.json` matching, Play publishing) and takes two or more dot-separated segments starting with a letter, of letters, digits and `_`, at most 255 bytes (`com.example.my_app`). On Linux, `name`, `description` and `linux.maintainer` are one line each, and `build` takes letters, digits, `.`, `+` and `~`.
 
 ### Google Play
 

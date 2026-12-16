@@ -14,6 +14,7 @@
 //! orientations = ["portrait"]   # iPhone and Android phones (default: every one; iPad keeps every one)
 //!
 //! [android]
+//! package = "com.example.counter_app"  # optional Android applicationId (default: [app] bundle_id)
 //! version_code = 7              # instead of [app] build
 //! track = "internal"            # `prism publish android` (internal, alpha, beta, production)
 //!
@@ -76,6 +77,8 @@ pub struct Project {
     pub package: String,
     pub name: String,
     pub bundle_id: String,
+    /// `[android] package`: Android applicationId / package name (default: `bundle_id`).
+    pub android_package: Option<String>,
     pub version: String,
     pub icon: Option<PathBuf>,
     /// `[app] build`: CFBundleVersion and the default Android versionCode.
@@ -322,6 +325,7 @@ impl Project {
                 get("app.bundle_id")
                     .unwrap_or_else(|| format!("dev.prism.{}", package.replace('_', "-"))),
             )?,
+            android_package: get("android.package").map(android_package).transpose()?,
             version: get("app.version")
                 .or_else(|| cargo.get("package.version").cloned())
                 .filter(|v| !v.contains("workspace"))
@@ -547,6 +551,25 @@ fn bundle_id(raw: String) -> Result<String, String> {
     }
 }
 
+/// The Android applicationId (`com.example.my_app`): at least two
+/// dot-separated segments, each starting with an ASCII letter followed by
+/// ASCII letters, digits or `_` (Android forbids `-` and leading digits),
+/// at most 255 bytes (S23).
+fn android_package(raw: String) -> Result<String, String> {
+    let segment = |s: &str| {
+        let mut bytes = s.bytes();
+        bytes.next().is_some_and(|b| b.is_ascii_alphabetic())
+            && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    };
+    if raw.len() <= 255 && raw.contains('.') && raw.split('.').all(segment) {
+        Ok(raw)
+    } else {
+        Err(format!(
+            "Prism.toml [android] package: {raw:?} is not an Android package name (dot-separated segments starting with a letter, of letters, digits and _, like \"com.example.my_app\")"
+        ))
+    }
+}
+
 /// An associated domain (#191): `service:host`, with an optional
 /// `?mode=developer|managed|developer+managed`. The services Apple knows:
 /// `webcredentials` (passkeys, passwords), `applinks` (universal links),
@@ -611,6 +634,11 @@ impl Project {
 }
 
 impl Project {
+    /// The Android applicationId / package name: `[android] package`, else `[app] bundle_id`.
+    pub fn android_package(&self) -> &str {
+        self.android_package.as_deref().unwrap_or(&self.bundle_id)
+    }
+
     /// The Android versionCode: `[android] version_code`, else `[app] build`, else 1.
     pub fn version_code(&self) -> Result<u32, String> {
         let raw = self

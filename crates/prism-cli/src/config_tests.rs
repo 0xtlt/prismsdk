@@ -438,3 +438,106 @@ fn permissions_turn_on_prismsdk_features() {
         "{err}"
     );
 }
+
+/// #358: `[android] package` overrides `[app] bundle_id` on Android only,
+/// falls back to `bundle_id` when unset, and follows Android package rules.
+#[test]
+fn android_package_override_fallback_and_validation() {
+    let dir = TempDir::new("android-pkg");
+
+    // Unset: falls back to `[app] bundle_id` (or Cargo-derived default).
+    let default = project(&dir, None, CARGO).unwrap();
+    assert_eq!(default.android_package, None);
+    assert_eq!(default.android_package(), "dev.prism.my-app");
+
+    let shared = project(
+        &dir,
+        Some("[app]\nbundle_id = \"com.example.myApp\"\n"),
+        CARGO,
+    )
+    .unwrap();
+    assert_eq!(shared.bundle_id, "com.example.myApp");
+    assert_eq!(shared.android_package, None);
+    assert_eq!(shared.android_package(), "com.example.myApp");
+
+    // Empty string is treated as unset, matching other optional fields.
+    let empty = project(
+        &dir,
+        Some("[app]\nbundle_id = \"com.example.myApp\"\n[android]\npackage = \"\"\n"),
+        CARGO,
+    )
+    .unwrap();
+    assert_eq!(empty.android_package, None);
+    assert_eq!(empty.android_package(), "com.example.myApp");
+
+    // Override set alongside `[app] package` and `[app] bundle_id`.
+    let overridden = project(
+        &dir,
+        Some(
+            "[app]\npackage = \"my_app\"\nbundle_id = \"com.example.myApp\"\n[android]\npackage = \"com.example.my_app\"\n",
+        ),
+        CARGO,
+    )
+    .unwrap();
+    assert_eq!(overridden.package, "my_app");
+    assert_eq!(overridden.bundle_id, "com.example.myApp");
+    assert_eq!(
+        overridden.android_package.as_deref(),
+        Some("com.example.my_app")
+    );
+    assert_eq!(overridden.android_package(), "com.example.my_app");
+
+    // Valid Android package names.
+    for id in [
+        "com.example.my_app",
+        "com.example.myApp",
+        "org.Example_2.App_3",
+        "a.b",
+    ] {
+        let toml = format!("[android]\npackage = \"{id}\"\n");
+        let p = project(&dir, Some(&toml), CARGO).unwrap();
+        assert_eq!(p.android_package(), id);
+    }
+    assert_eq!(
+        project(
+            &dir,
+            Some(&format!(
+                "[android]\npackage = \"com.{}\"\n",
+                "a".repeat(251)
+            )),
+            CARGO
+        )
+        .unwrap()
+        .android_package()
+        .len(),
+        255
+    );
+
+    // Invalid Android package names (hyphens, leading digits/underscores, single segment, injection, > 255 bytes).
+    let long = format!("com.{}", "a".repeat(252));
+    for id in [
+        "com.example.my-app",
+        "com.2example.app",
+        "com.example.2app",
+        "com._example.app",
+        "_com.example.app",
+        "app",
+        "com..app",
+        ".com.app",
+        "com.app.",
+        r#"dev.prism.app\";touch pwned;\""#,
+        "dev.prism.$(touch pwned)",
+        "dev.prism.a pp",
+        "../../tmp/app",
+        "com.example.café",
+        long.as_str(),
+    ] {
+        let toml = format!("[android]\npackage = \"{id}\"\n");
+        let err = project(&dir, Some(&toml), CARGO).err();
+        assert!(
+            err.as_deref()
+                .is_some_and(|e| e.contains("[android] package")),
+            "{id}: {err:?}"
+        );
+    }
+}

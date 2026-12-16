@@ -475,12 +475,17 @@ fn apple_command(
 ) -> Result<Command, String> {
     let platform = embedded::extract(&p.target_dir)?;
     let mut cmd = Command::new("bash");
+    let bundle_id = if script == "android-run.sh" {
+        p.android_package()
+    } else {
+        &p.bundle_id
+    };
     cmd.arg(platform.join("scripts").join(script))
         .arg(&p.package)
         .current_dir(&p.root)
         .env("PRISM_PROJECT", &p.root)
         .env("PRISM_PLATFORM", &platform)
-        .env("PRISM_BUNDLE_ID", &p.bundle_id)
+        .env("PRISM_BUNDLE_ID", bundle_id)
         .env("PRISM_APP_NAME", &p.name)
         .env("PRISM_VERSION", &p.version);
     // The scripts' cargo builds, Swift compiles and MinimumOSVersion.
@@ -741,5 +746,62 @@ fn resolve(base: &Path, path: &str) -> PathBuf {
         p.to_path_buf()
     } else {
         base.join(p)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn env_of(cmd: &Command, key: &str) -> Option<String> {
+        cmd.get_envs()
+            .find(|(k, _)| *k == key)
+            .and_then(|(_, v)| v.map(|s| s.to_string_lossy().into_owned()))
+    }
+
+    #[test]
+    fn android_package_override_applies_only_to_android_commands() {
+        let target_dir = temp_dir::TempDir::new("android-pkg-cmd");
+        let mut p = linux::tests::project();
+        p.bundle_id = "com.example.myApp".into();
+        p.android_package = Some("com.example.my_app".into());
+        p.target_dir = target_dir.to_path_buf();
+        let o = Options::default();
+
+        // Android gets the `[android] package` override.
+        let android_cmd = apple_command(&p, "android-run.sh", &o, false, &[]).unwrap();
+        assert_eq!(
+            env_of(&android_cmd, "PRISM_BUNDLE_ID").as_deref(),
+            Some("com.example.my_app")
+        );
+
+        // Apple platforms keep `[app] bundle_id`.
+        let ios_cmd = apple_command(&p, "ios-run.sh", &o, false, &[]).unwrap();
+        assert_eq!(
+            env_of(&ios_cmd, "PRISM_BUNDLE_ID").as_deref(),
+            Some("com.example.myApp")
+        );
+        let macos_cmd = apple_command(&p, "macos-app.sh", &o, true, &[]).unwrap();
+        assert_eq!(
+            env_of(&macos_cmd, "PRISM_BUNDLE_ID").as_deref(),
+            Some("com.example.myApp")
+        );
+
+        // Windows keeps `[app] bundle_id`.
+        let win_env = windows::app_env(&p);
+        assert!(
+            win_env
+                .iter()
+                .any(|(k, v)| *k == "PRISM_BUNDLE_ID" && v == "com.example.myApp"),
+            "{win_env:?}"
+        );
+
+        // Without `[android] package`, Android falls back to `[app] bundle_id`.
+        p.android_package = None;
+        let android_default = apple_command(&p, "android-run.sh", &o, false, &[]).unwrap();
+        assert_eq!(
+            env_of(&android_default, "PRISM_BUNDLE_ID").as_deref(),
+            Some("com.example.myApp")
+        );
     }
 }
