@@ -297,7 +297,51 @@ impl Palette {
             _ => c,
         }
     }
+
+    /// A text field's placeholder foreground color: WinUI's
+    /// `TextFillColorTertiary` (`text_tertiary`) when using the theme's own
+    /// text color, or the app's `text_color` scaled by the same tertiary
+    /// alpha ratio (preserving its RGB hue). Under a contrast theme, `ink`
+    /// keeps the system's readable foreground color.
+    pub fn placeholder(&self, text_color: Option<Color>) -> Color {
+        match text_color {
+            Some(c) => {
+                let c = self.resolve(c);
+                let factor = self.text_tertiary.a / self.text.a.max(f32::EPSILON);
+                self.ink(c.with_alpha((c.a * factor).clamp(0., 1.)))
+            }
+            None => self.ink(self.text_tertiary),
+        }
+    }
+
+    /// A disabled text field's placeholder foreground color: WinUI's
+    /// `TextFillColorDisabled` (`text_disabled`), or the app's `text_color`
+    /// scaled by the same disabled alpha ratio. Under a contrast theme, this
+    /// stays `gray_text`.
+    pub fn placeholder_disabled(&self, text_color: Option<Color>) -> Color {
+        if self.forced.is_some() {
+            return self.text_disabled;
+        }
+        match text_color {
+            Some(c) => {
+                let c = self.resolve(c);
+                let factor = self.text_disabled.a / self.text.a.max(f32::EPSILON);
+                c.with_alpha((c.a * factor).clamp(0., 1.))
+            }
+            None => self.text_disabled,
+        }
+    }
 }
+
+/// WinUI 3 lightweight styling keys for a text field's placeholder
+/// foreground (`TextBox`, `PasswordBox`, `RichEditBox`): normal, pointer
+/// over, focused, and disabled states.
+pub const FIELD_PLACEHOLDER: [&str; 4] = [
+    "TextControlPlaceholderForeground",
+    "TextControlPlaceholderForegroundPointerOver",
+    "TextControlPlaceholderForegroundFocused",
+    "TextControlPlaceholderForegroundDisabled",
+];
 
 /// Control metrics, view units (DIPs), from WinUI 3's styles.
 pub mod metrics {
@@ -425,6 +469,100 @@ mod tests {
         assert_eq!(
             over(Color::TRANSPARENT, Color::TRANSPARENT),
             Color::TRANSPARENT
+        );
+    }
+
+    #[test]
+    fn field_placeholder_resource_keys_cover_all_states() {
+        assert_eq!(
+            FIELD_PLACEHOLDER,
+            [
+                "TextControlPlaceholderForeground",
+                "TextControlPlaceholderForegroundPointerOver",
+                "TextControlPlaceholderForegroundFocused",
+                "TextControlPlaceholderForegroundDisabled",
+            ]
+        );
+    }
+
+    #[test]
+    fn placeholder_is_clearly_dimmer_than_typed_text_and_readable() {
+        let a = Accent::default();
+        for pal in [Palette::new(true, a), Palette::new(false, a)] {
+            let typed = pal.ink(pal.text);
+            let ph = pal.placeholder(None);
+            let ph_disabled = pal.placeholder_disabled(None);
+            // Clearly dimmer than typed text and WinUI's default secondary brush.
+            assert!(ph.a < typed.a * 0.65);
+            assert!(ph.a < pal.text_secondary.a);
+            assert!(ph_disabled.a < ph.a);
+            // Still readable on the window surface.
+            let bg = over(pal.window, Color::WHITE);
+            let ph_on_bg = over(ph, bg);
+            let typed_on_bg = over(typed, bg);
+            let ratio = crate::contrast::contrast(ph_on_bg, bg);
+            let typed_ratio = crate::contrast::contrast(typed_on_bg, bg);
+            assert!(ratio < typed_ratio * 0.5);
+            if pal.dark {
+                assert!(ratio >= 4.5, "dark placeholder contrast too low: {ratio}");
+            } else {
+                assert!(ratio >= 3.0, "light placeholder contrast too low: {ratio}");
+            }
+        }
+    }
+
+    #[test]
+    fn placeholder_dims_custom_text_color_preserving_hue_and_adapting_theme() {
+        let a = Accent::default();
+        let light = Palette::new(false, a);
+        let dark = Palette::new(true, a);
+
+        // Single custom hue: RGB stays intact, alpha drops proportionally.
+        let custom = rgb(0x3B82F6);
+        for pal in [light, dark] {
+            let ph = pal.placeholder(Some(custom));
+            assert_eq!((ph.r, ph.g, ph.b), (custom.r, custom.g, custom.b));
+            assert!(ph.a > 0.4 && ph.a < 0.6);
+            let ph_dis = pal.placeholder_disabled(Some(custom));
+            assert_eq!(
+                (ph_dis.r, ph_dis.g, ph_dis.b),
+                (custom.r, custom.g, custom.b)
+            );
+            assert!(ph_dis.a < ph.a);
+        }
+
+        // Adaptive custom text color resolves for each theme independently.
+        let adaptive = Color::adaptive(rgba(0x1E293B, 0.9), rgba(0xE2E8F0, 1.0));
+        let ph_light = light.placeholder(Some(adaptive));
+        let ph_dark = dark.placeholder(Some(adaptive));
+        let exp_light = rgb(0x1E293B);
+        let exp_dark = rgb(0xE2E8F0);
+        assert_eq!(
+            (ph_light.r, ph_light.g, ph_light.b),
+            (exp_light.r, exp_light.g, exp_light.b)
+        );
+        assert_eq!(
+            (ph_dark.r, ph_dark.g, ph_dark.b),
+            (exp_dark.r, exp_dark.g, exp_dark.b)
+        );
+        assert!((ph_light.a - 0.9 * (light.text_tertiary.a / light.text.a)).abs() < 1e-5);
+        assert!((ph_dark.a - dark.text_tertiary.a).abs() < 1e-5);
+
+        // Matches the theme default when given the palette's own text color.
+        assert_eq!(dark.placeholder(Some(dark.text)), dark.placeholder(None));
+        assert_eq!(light.placeholder(Some(light.text)), light.placeholder(None));
+    }
+
+    #[test]
+    fn placeholder_respects_high_contrast_themes() {
+        let dusk = SystemColors::theme("dusk").unwrap();
+        let pal = Palette::high_contrast(dusk);
+        assert_eq!(pal.placeholder(None), dusk.window_text);
+        assert_eq!(pal.placeholder(Some(rgb(0x3B82F6))), dusk.window_text);
+        assert_eq!(pal.placeholder_disabled(None), dusk.gray_text);
+        assert_eq!(
+            pal.placeholder_disabled(Some(rgb(0x3B82F6))),
+            dusk.gray_text
         );
     }
 }

@@ -20,8 +20,8 @@ use windows::Foundation::{DateTime, IReference, PropertyValue};
 use windows::System::VirtualKey;
 use windows_core::{Interface, Result};
 
-use crate::fluent::Palette;
 use crate::fluent::metrics::*;
+use crate::fluent::{FIELD_PLACEHOLDER, Palette};
 use crate::imp::{changed, dispatch, typed};
 use crate::scene::Node;
 use crate::text::{Measurer, apply, font, label, weight};
@@ -34,13 +34,13 @@ use crate::winui::xaml::Controls::{
 use crate::winui::xaml::Input::{InputScope, InputScopeName, InputScopeNameValue, KeyEventHandler};
 use crate::winui::xaml::Media::{
     BezierSegment, Brush, FillRule, LineSegment, PathFigure, PathGeometry, PenLineCap, PenLineJoin,
-    Stretch,
+    SolidColorBrush, Stretch,
 };
 use crate::winui::xaml::Shapes::Path as XPath;
 use crate::winui::xaml::{
     HorizontalAlignment, ResourceDictionary, RoutedEventHandler, TextWrapping, VerticalAlignment,
 };
-use crate::winui::{boxed, brush, h, thickness, transparent, uniform};
+use crate::winui::{boxed, brush, h, thickness, transparent, uniform, win_color};
 
 /// What a node shows inside its box.
 pub enum Content {
@@ -419,6 +419,29 @@ pub fn override_brushes(res: &ResourceDictionary, keys: &[&str], b: &Brush) -> R
     Ok(())
 }
 
+/// Inserts a shared `SolidColorBrush` under `keys` on first use, and updates
+/// its color in place on later calls so live template parts bound through
+/// `{ThemeResource}` repaint immediately on theme or style changes.
+fn set_brush_resources(
+    res: &ResourceDictionary,
+    keys: &[&str],
+    c: Color,
+) -> Result<SolidColorBrush> {
+    if let Some(first) = keys.first() {
+        let key = boxed(first)?;
+        if res.HasKey(&key)?
+            && let Ok(existing) = res.Lookup(&key)?.cast::<SolidColorBrush>()
+        {
+            existing.SetColor(win_color(c))?;
+            return Ok(existing);
+        }
+    }
+    let b = brush(c)?;
+    let as_brush: Brush = b.cast()?;
+    override_brushes(res, keys, &as_brush)?;
+    Ok(b)
+}
+
 pub const BUTTON_CHROME: [&str; 8] = [
     "ButtonBackground",
     "ButtonBackgroundPointerOver",
@@ -485,11 +508,11 @@ pub fn style(c: &Content, n: &Node, pal: &Palette) -> Result<()> {
             b.SetIsEnabled(!n.a11y.disabled)?;
         }
         Content::Field(t) => {
-            field_look(t.cast()?, n, color)?;
+            field_look(t.cast()?, n, pal, color)?;
             t.SetPlaceholderText(&h(&n.placeholder))?;
         }
         Content::Secure(p) => {
-            field_look(p.cast()?, n, color)?;
+            field_look(p.cast()?, n, pal, color)?;
             p.SetPlaceholderText(&h(&n.placeholder))?;
         }
         Content::Check(cb, t) => {
@@ -531,7 +554,7 @@ pub fn style(c: &Content, n: &Node, pal: &Palette) -> Result<()> {
             }
         }
         Content::Rich(r) => {
-            field_look(r.element.cast()?, n, color)?;
+            field_look(r.element.cast()?, n, pal, color)?;
             r.element.SetPlaceholderText(&h(&n.placeholder))?;
         }
         Content::Picture(_)
@@ -545,7 +568,7 @@ pub fn style(c: &Content, n: &Node, pal: &Palette) -> Result<()> {
 }
 
 /// A text field's fonts, colors and chrome.
-fn field_look(c: Control, n: &Node, color: Color) -> Result<()> {
+fn field_look(c: Control, n: &Node, pal: &Palette, color: Color) -> Result<()> {
     let s = &n.style;
     c.SetFontSize(s.font_size.max(1.) as f64)?;
     c.SetFontFamily(&font(&crate::text::family_name(
@@ -561,6 +584,24 @@ fn field_look(c: Control, n: &Node, color: Color) -> Result<()> {
         let fg: Brush = brush(color)?.cast()?;
         c.SetForeground(&fg)?;
         override_brushes(&res, &FIELD_TEXT, &fg)?;
+    }
+    // Keep placeholders dimmer than typed text in dark and light themes (#355),
+    // overriding WinUI's TextControlPlaceholderForeground* brushes (which
+    // default to TextFillColorSecondary, nearly as bright as text in dark mode).
+    let ph_active =
+        set_brush_resources(&res, &FIELD_PLACEHOLDER[..3], pal.placeholder(s.text_color))?;
+    let ph_disabled = set_brush_resources(
+        &res,
+        &FIELD_PLACEHOLDER[3..],
+        pal.placeholder_disabled(s.text_color),
+    )?;
+    if let Ok(t) = c.cast::<TextBox>() {
+        let ph: Brush = if n.a11y.disabled {
+            ph_disabled.cast()?
+        } else {
+            ph_active.cast()?
+        };
+        t.SetPlaceholderForeground(&ph)?;
     }
     if s.own_field_look() {
         if !res.HasKey(&boxed("TextControlBackground")?)? {
