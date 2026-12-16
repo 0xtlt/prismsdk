@@ -14,10 +14,12 @@
 //! orientations = ["portrait"]   # iPhone and Android phones (default: every one; iPad keeps every one)
 //!
 //! [android]
+//! bundle_id = "com.example.counter_app"  # optional Android applicationId (alias: `package`; default: [app] bundle_id)
 //! version_code = 7              # instead of [app] build
 //! track = "internal"            # `prism publish android` (internal, alpha, beta, production)
 //!
 //! [linux]
+//! bundle_id = "com.example.counter-linux"  # optional per-platform override (every platform section accepts `bundle_id`)
 //! maintainer = "Jane <jane@example.com>"  # .deb Maintainer
 //!
 //! [windows]
@@ -70,12 +72,30 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+/// Optional per-platform `bundle_id` overrides in `Prism.toml`.
+/// Every platform falls back to `[app] bundle_id` when its override is unset or empty.
+#[derive(Default, Debug, Clone, PartialEq, Eq)]
+pub struct PlatformBundleIds {
+    pub ios: Option<String>,
+    pub macos: Option<String>,
+    pub android: Option<String>,
+    pub linux: Option<String>,
+    pub windows: Option<String>,
+    pub tvos: Option<String>,
+    pub watchos: Option<String>,
+    pub visionos: Option<String>,
+}
+
 pub struct Project {
     /// Directory holding Prism.toml (or Cargo.toml).
     pub root: PathBuf,
     pub package: String,
     pub name: String,
     pub bundle_id: String,
+    /// Optional per-platform `bundle_id` overrides (`[ios]`, `[macos]`,
+    /// `[android]` or `[android] package`, `[linux]`, `[windows]`, `[tvos]`,
+    /// `[watchos]`, `[visionos]`).
+    pub bundle_ids: PlatformBundleIds,
     pub version: String,
     pub icon: Option<PathBuf>,
     /// `[app] build`: CFBundleVersion and the default Android versionCode.
@@ -317,11 +337,47 @@ impl Project {
             root,
             permissions.iter().any(|(k, _)| k == "tracking"),
         )?;
+        let android_bundle_id = match (get("android.bundle_id"), get("android.package")) {
+            (Some(_), Some(_)) => {
+                return Err(
+                    "Prism.toml [android]: set either `bundle_id` or `package`, not both".into(),
+                );
+            }
+            (Some(raw), None) => Some(android_package("[android] bundle_id", raw)?),
+            (None, Some(raw)) => Some(android_package("[android] package", raw)?),
+            (None, None) => None,
+        };
+        let bundle_ids = PlatformBundleIds {
+            ios: get("ios.bundle_id")
+                .map(|v| bundle_id("ios", v))
+                .transpose()?,
+            macos: get("macos.bundle_id")
+                .map(|v| bundle_id("macos", v))
+                .transpose()?,
+            android: android_bundle_id,
+            linux: get("linux.bundle_id")
+                .map(|v| bundle_id("linux", v))
+                .transpose()?,
+            windows: get("windows.bundle_id")
+                .map(|v| bundle_id("windows", v))
+                .transpose()?,
+            tvos: get("tvos.bundle_id")
+                .map(|v| bundle_id("tvos", v))
+                .transpose()?,
+            watchos: get("watchos.bundle_id")
+                .map(|v| bundle_id("watchos", v))
+                .transpose()?,
+            visionos: get("visionos.bundle_id")
+                .map(|v| bundle_id("visionos", v))
+                .transpose()?,
+        };
         Ok(Project {
             bundle_id: bundle_id(
+                "app",
                 get("app.bundle_id")
                     .unwrap_or_else(|| format!("dev.prism.{}", package.replace('_', "-"))),
             )?,
+            bundle_ids,
             version: get("app.version")
                 .or_else(|| cargo.get("package.version").cloned())
                 .filter(|v| !v.contains("workspace"))
@@ -532,7 +588,7 @@ fn package_name(raw: String) -> Result<String, String> {
 /// into launchers, manifests, entitlements and desktop entries on every
 /// platform, so dot-separated words of letters, digits, `_` and `-`, at
 /// most 255 bytes (a D-Bus name) (S23).
-fn bundle_id(raw: String) -> Result<String, String> {
+fn bundle_id(section: &str, raw: String) -> Result<String, String> {
     let word = |w: &str| {
         !w.is_empty()
             && w.bytes()
@@ -542,9 +598,95 @@ fn bundle_id(raw: String) -> Result<String, String> {
         Ok(raw)
     } else {
         Err(format!(
-            "Prism.toml [app] bundle_id: {raw:?} is not a reverse-DNS ID (dot-separated words of letters, digits, _ and -, like \"com.example.app\")"
+            "Prism.toml [{section}] bundle_id: {raw:?} is not a reverse-DNS ID (dot-separated words of letters, digits, _ and -, like \"com.example.app\")"
         ))
     }
+}
+
+/// Maximum byte length of an Android applicationId (`aapt2` rejects 224 bytes;
+/// 223 bytes succeeds).
+const ANDROID_PACKAGE_MAX_LEN: usize = 223;
+
+/// Java reserved keywords (50) and boolean/null literals (3) that `javac`
+/// rejects as package segments in generated `R.java`.
+const JAVA_KEYWORDS: &[&str] = &[
+    "abstract",
+    "assert",
+    "boolean",
+    "break",
+    "byte",
+    "case",
+    "catch",
+    "char",
+    "class",
+    "const",
+    "continue",
+    "default",
+    "do",
+    "double",
+    "else",
+    "enum",
+    "extends",
+    "false",
+    "final",
+    "finally",
+    "float",
+    "for",
+    "goto",
+    "if",
+    "implements",
+    "import",
+    "instanceof",
+    "int",
+    "interface",
+    "long",
+    "native",
+    "new",
+    "null",
+    "package",
+    "private",
+    "protected",
+    "public",
+    "return",
+    "short",
+    "static",
+    "strictfp",
+    "super",
+    "switch",
+    "synchronized",
+    "this",
+    "throw",
+    "throws",
+    "transient",
+    "true",
+    "try",
+    "void",
+    "volatile",
+    "while",
+];
+
+/// The Android applicationId (`com.example.my_app`): at least two
+/// dot-separated segments, each starting with an ASCII letter followed by
+/// ASCII letters, digits or `_` (Android forbids `-` and leading digits),
+/// no Java reserved keywords or boolean/null literals as segments, and at
+/// most 223 bytes (S23).
+fn android_package(key: &str, raw: String) -> Result<String, String> {
+    let segment = |s: &str| {
+        let mut bytes = s.bytes();
+        bytes.next().is_some_and(|b| b.is_ascii_alphabetic())
+            && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    };
+    if raw.len() > ANDROID_PACKAGE_MAX_LEN || !raw.contains('.') || !raw.split('.').all(segment) {
+        return Err(format!(
+            "Prism.toml {key}: {raw:?} is not an Android package name (dot-separated segments starting with a letter, of letters, digits and _, at most {ANDROID_PACKAGE_MAX_LEN} bytes, like \"com.example.my_app\")"
+        ));
+    }
+    if let Some(kw) = raw.split('.').find(|s| JAVA_KEYWORDS.contains(s)) {
+        return Err(format!(
+            "Prism.toml {key}: {raw:?} uses Java reserved keyword {kw:?} as a segment"
+        ));
+    }
+    Ok(raw)
 }
 
 /// An associated domain (#191): `service:host`, with an optional
@@ -611,6 +753,29 @@ impl Project {
 }
 
 impl Project {
+    /// The effective bundle ID for `target`: the platform section's
+    /// `bundle_id` (or `[android] package`) when set, else `[app] bundle_id`.
+    pub fn bundle_id_for(&self, target: crate::Target) -> &str {
+        let override_id = match target {
+            crate::Target::Ios => self.bundle_ids.ios.as_deref(),
+            crate::Target::Macos => self.bundle_ids.macos.as_deref(),
+            crate::Target::Android => self.bundle_ids.android.as_deref(),
+            crate::Target::Linux => self.bundle_ids.linux.as_deref(),
+            crate::Target::Windows => self.bundle_ids.windows.as_deref(),
+            crate::Target::Tvos => self.bundle_ids.tvos.as_deref(),
+            crate::Target::Watchos => self.bundle_ids.watchos.as_deref(),
+            crate::Target::Visionos => self.bundle_ids.visionos.as_deref(),
+            crate::Target::Web => None,
+        };
+        override_id.unwrap_or(&self.bundle_id)
+    }
+
+    /// The Android applicationId / package name: `[android] bundle_id` or
+    /// `[android] package`, else `[app] bundle_id`.
+    pub fn android_package(&self) -> &str {
+        self.bundle_id_for(crate::Target::Android)
+    }
+
     /// The Android versionCode: `[android] version_code`, else `[app] build`, else 1.
     pub fn version_code(&self) -> Result<u32, String> {
         let raw = self

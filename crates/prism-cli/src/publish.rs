@@ -143,31 +143,12 @@ fn service_account(o: &PublishOptions) -> Result<play::ServiceAccount, String> {
     play::ServiceAccount::parse(&json)
 }
 
-fn android(p: &Project, aab: &Path, o: &PublishOptions) -> Result<(), String> {
-    let platform = crate::embedded::extract(&p.target_dir)?;
-    let info = play::inspect(aab, &platform.join("scripts/bundletool.sh"))?;
-    heading(o.dry_run, &format!("Google Play: {}", aab.display()));
-    println!(
-        "  bundle   {} {} ({}), API {}–{}, signed by {}",
-        info.package,
-        info.version_name,
-        info.version_code,
-        info.min_sdk,
-        info.target_sdk,
-        info.signer.as_deref().unwrap_or("nobody Play takes")
-    );
-    for (lib, align) in &info.native_libs {
-        let pages = align.map_or("not a 64-bit library".to_string(), |a| {
-            format!("{a}-byte pages")
-        });
-        println!("  native   {lib} ({pages})");
-    }
-    info.check(&p.bundle_id)?;
-    if !info.native_libs.is_empty() && !info.debug_symbols {
-        println!(
-            "  note     no native debug symbols: Play Console's crashes show addresses, not function names (prism build android --aab adds them with the NDK)"
-        );
-    }
+fn prepare_android_release(
+    p: &Project,
+    info: &play::BundleInfo,
+    o: &PublishOptions,
+) -> Result<play::Release, String> {
+    info.check(p.android_package())?;
     let status = match (o.draft, o.rollout) {
         (true, Some(_)) => return Err("--draft and --rollout do not go together".into()),
         (true, None) => "draft",
@@ -188,12 +169,43 @@ fn android(p: &Project, aab: &Path, o: &PublishOptions) -> Result<(), String> {
         notes: o.notes.clone(),
     };
     release.check()?;
+    Ok(release)
+}
+
+fn android(p: &Project, aab: &Path, o: &PublishOptions) -> Result<(), String> {
+    let platform = crate::embedded::extract(&p.target_dir)?;
+    let info = play::inspect(aab, &platform.join("scripts/bundletool.sh"))?;
+    heading(o.dry_run, &format!("Google Play: {}", aab.display()));
+    println!(
+        "  bundle   {} {} ({}), API {}–{}, signed by {}",
+        info.package,
+        info.version_name,
+        info.version_code,
+        info.min_sdk,
+        info.target_sdk,
+        info.signer.as_deref().unwrap_or("nobody Play takes")
+    );
+    for (lib, align) in &info.native_libs {
+        let pages = align.map_or("not a 64-bit library".to_string(), |a| {
+            format!("{a}-byte pages")
+        });
+        println!("  native   {lib} ({pages})");
+    }
+    let release = prepare_android_release(p, &info, o)?;
+    if !info.native_libs.is_empty() && !info.debug_symbols {
+        println!(
+            "  note     no native debug symbols: Play Console's crashes show addresses, not function names (prism build android --aab adds them with the NDK)"
+        );
+    }
     let account = service_account(o)?;
     let endpoints = play::Endpoints::google();
     // Signing the token request proves the key works before any upload.
     account.assertion(crate::jwt::now(), &endpoints.token)?;
     println!("  account  {}", account.client_email);
-    println!("  release  {} on the {} track", status, release.track);
+    println!(
+        "  release  {} on the {} track",
+        release.status, release.track
+    );
     let size = std::fs::metadata(aab).map(|m| m.len()).unwrap_or(0);
     if o.dry_run {
         println!("  would send:");
@@ -208,7 +220,7 @@ fn android(p: &Project, aab: &Path, o: &PublishOptions) -> Result<(), String> {
         "Released {} ({}) on the {} track (edit {edit}).",
         release.version_name, release.version_code, release.track
     );
-    if status == "draft" {
+    if release.status == "draft" {
         println!("It is a draft: roll it out in the Play Console.");
     }
     Ok(())
@@ -218,12 +230,21 @@ fn android(p: &Project, aab: &Path, o: &PublishOptions) -> Result<(), String> {
 
 fn expected<'a>(
     p: &'a Project,
+    target: Target,
     build: &'a str,
-    identities: &'a [&'a str],
+    direct: bool,
     o: &PublishOptions,
 ) -> Expected<'a> {
+    const MAC_DIRECT: &[&str] = &["Developer ID Application"];
+    const MAC_STORE: &[&str] = &["Apple Distribution", "3rd Party Mac Developer Application"];
+    const IOS_STORE: &[&str] = &["Apple Distribution", "iPhone Distribution"];
+    let identities = match (target, direct) {
+        (Target::Macos, true) => MAC_DIRECT,
+        (Target::Macos, false) => MAC_STORE,
+        _ => IOS_STORE,
+    };
     Expected {
-        bundle_id: &p.bundle_id,
+        bundle_id: p.bundle_id_for(target),
         version: &p.version,
         build,
         identities,
@@ -313,12 +334,7 @@ fn app_store(
         let scratch = appstore::private_dir()?;
         let dir = scratch.path().join("pkg");
         let app = expand_pkg(package, &dir)?;
-        let e = expected(
-            p,
-            &build,
-            &["Apple Distribution", "3rd Party Mac Developer Application"],
-            o,
-        );
+        let e = expected(p, target, &build, false, o);
         let r = appstore::check_pkg(
             package,
             &app,
@@ -330,7 +346,7 @@ fn app_store(
         );
         r?
     } else {
-        let e = expected(p, &build, &["Apple Distribution", "iPhone Distribution"], o);
+        let e = expected(p, target, &build, false, o);
         let mut r = appstore::check_ipa(package, &e)?;
         if target == Target::Watchos {
             r.warnings.push(
@@ -397,7 +413,7 @@ fn notarize(p: &Project, dmg: &Path, o: &PublishOptions) -> Result<(), String> {
     let report = find_app(&mount, 0)
         .ok_or_else(|| "the disk image holds no app".to_string())
         .and_then(|app| {
-            let e = expected(p, &build, &["Developer ID Application"], o);
+            let e = expected(p, Target::Macos, &build, true, o);
             appstore::check_dmg(dmg, &app, &e)
         });
     // A file still open on the image (Spotlight, an antivirus) refuses a
@@ -521,5 +537,90 @@ mod tests {
             ]),
             "xcrun altool --upload-package '/a b/App.ipa'"
         );
+    }
+
+    #[test]
+    fn android_publish_checks_android_package_override() {
+        let mut p = crate::linux::tests::project();
+        p.bundle_id = "com.example.myApp".into();
+        p.bundle_ids.android = Some("com.example.my_app".into());
+        let o = PublishOptions::parse(&["--dry-run".into()]).unwrap();
+
+        let manifest = |pkg: &str| {
+            let xml = format!(
+                r#"<manifest android:versionCode="7" android:versionName="1.2.0" package="{pkg}">
+  <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="36"/>"#
+            );
+            let mut info = play::BundleInfo::from_manifest(&xml).unwrap();
+            info.signer = Ok("CN=Upload".into());
+            info
+        };
+
+        // `prepare_android_release` accepts the Android override and produces a release for it.
+        let android_aab = manifest("com.example.my_app");
+        let release = prepare_android_release(&p, &android_aab, &o).unwrap();
+        assert_eq!(release.package, "com.example.my_app");
+
+        // An AAB carrying `[app] bundle_id` fails when `[android]` overrides it.
+        let shared_aab = manifest("com.example.myApp");
+        let err = prepare_android_release(&p, &shared_aab, &o).unwrap_err();
+        assert!(
+            err.contains("com.example.myApp")
+                && err.contains("com.example.my_app")
+                && err.contains("[android] bundle_id")
+                && err.contains("[android] package"),
+            "{err}"
+        );
+
+        // When `[android]` override is unset, Play checks against `[app] bundle_id`.
+        p.bundle_ids.android = None;
+        let fallback = prepare_android_release(&p, &shared_aab, &o).unwrap();
+        assert_eq!(fallback.package, "com.example.myApp");
+    }
+
+    #[test]
+    fn apple_publish_resolves_per_platform_bundle_ids() {
+        let mut p = crate::linux::tests::project();
+        p.bundle_id = "com.example.shared".into();
+        p.bundle_ids.android = Some("com.example.android_app".into());
+        let o = PublishOptions::parse(&["--dry-run".into()]).unwrap();
+
+        // Without Apple overrides, every Apple publish path uses `[app] bundle_id`.
+        for (target, direct) in [
+            (Target::Ios, false),
+            (Target::Macos, false),
+            (Target::Macos, true),
+            (Target::Tvos, false),
+            (Target::Watchos, false),
+            (Target::Visionos, false),
+        ] {
+            assert_eq!(
+                expected(&p, target, "7", direct, &o).bundle_id,
+                "com.example.shared",
+                "{target:?} direct={direct}"
+            );
+        }
+
+        // With per-platform Apple overrides, each publish target picks its own ID.
+        p.bundle_ids.ios = Some("com.example.ios-app".into());
+        p.bundle_ids.macos = Some("com.example.mac-app".into());
+        p.bundle_ids.tvos = Some("com.example.tv-app".into());
+        p.bundle_ids.watchos = Some("com.example.watch-app".into());
+        p.bundle_ids.visionos = Some("com.example.vision-app".into());
+
+        for (target, direct, expected_id) in [
+            (Target::Ios, false, "com.example.ios-app"),
+            (Target::Macos, false, "com.example.mac-app"),
+            (Target::Macos, true, "com.example.mac-app"),
+            (Target::Tvos, false, "com.example.tv-app"),
+            (Target::Watchos, false, "com.example.watch-app"),
+            (Target::Visionos, false, "com.example.vision-app"),
+        ] {
+            assert_eq!(
+                expected(&p, target, "7", direct, &o).bundle_id,
+                expected_id,
+                "{target:?} direct={direct}"
+            );
+        }
     }
 }

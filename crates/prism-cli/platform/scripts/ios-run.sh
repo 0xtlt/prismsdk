@@ -25,7 +25,7 @@
 #   PRISM_TEAM       Apple team id (default: the team of a matching profile)
 #   PRISM_PROFILE    .mobileprovision to use (default: best match for the bundle id)
 #   PRISM_IDENTITY   code signing identity (default: first "Apple Development")
-#   PRISM_BUNDLE_ID  default dev.prism.<package>
+#   PRISM_BUNDLE_ID  default dev.prism.<package> (or [ios]/[tvos]/[watchos]/[visionos] / [app] bundle_id)
 #   PRISM_APP_NAME   display name (default: package name, capitalized)
 #   PRISM_ICON       1024×1024 PNG app icon
 #   PRISM_RELEASE=1  release build

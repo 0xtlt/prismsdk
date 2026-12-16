@@ -142,7 +142,7 @@ impl BundleInfo {
     pub fn check(&self, package: &str) -> Result<(), String> {
         if self.package != package {
             return Err(format!(
-                "the bundle is {}, the project is {package} (Prism.toml bundle_id)",
+                "the bundle is {}, the project is {package} (Prism.toml [android] bundle_id, [android] package, or [app] bundle_id)",
                 self.package
             ));
         }
