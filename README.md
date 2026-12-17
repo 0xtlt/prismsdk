@@ -1,4 +1,31 @@
-# Prism
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/header-dark.png">
+    <img alt="Prism" src="assets/brand/header-light.png" width="375" height="130">
+  </picture>
+</p>
+
+<h3 align="center">Write a UI once in Rust. Ship native everywhere.</h3>
+
+<p align="center">Real native views on macOS, iOS and Android. Server-rendered HTML on the web. No WebView. No WASM.</p>
+
+<p align="center">
+  <a href="https://prismsdk.dev/"><img alt="Website: prismsdk.dev" src="https://img.shields.io/badge/website-prismsdk.dev-6366f1?style=for-the-badge&labelColor=1f2430"></a>
+</p>
+
+<p align="center">
+  <a href="https://crates.io/crates/prismsdk"><img alt="crates.io: prismsdk" src="https://img.shields.io/crates/v/prismsdk?style=flat&label=prismsdk&labelColor=0d1117&color=6366f1"></a>&nbsp;
+  <a href="https://docs.rs/prismsdk"><img alt="docs.rs: prismsdk" src="https://img.shields.io/docsrs/prismsdk?style=flat&label=docs.rs&labelColor=0d1117&color=1f2430"></a>&nbsp;
+  <a href="#platforms-in-01"><img alt="Platforms: Web · macOS · iOS · Android" src="https://img.shields.io/badge/Web%20%C2%B7%20macOS-iOS%20%C2%B7%20Android-1f2430?style=flat&labelColor=0d1117"></a>&nbsp;
+  <a href="#license"><img alt="License: MIT or Apache-2.0" src="https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-1f2430?style=flat&labelColor=0d1117"></a>
+</p>
+
+<p align="center">
+  <a href="#quick-start">Quick start</a> &nbsp;·&nbsp;
+  <a href="#platforms-in-01">Platforms</a> &nbsp;·&nbsp;
+  <a href="#architecture">Architecture</a> &nbsp;·&nbsp;
+  <a href="https://prismsdk.dev/">Docs</a>
+</p>
 
 Write a UI once in Rust (GPUI-style API), ship it as:
 
