@@ -42,6 +42,7 @@ use crate::task::AsyncApp;
 
 /// The push service behind a token.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum PushService {
     /// Apple Push Notification service.
     Apns,
@@ -87,6 +88,7 @@ impl PushService {
 /// Where your server sends pushes for this device: give it
 /// [`to_json`](Self::to_json) (`prism_push::Subscription` reads it).
 #[derive(Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct PushSubscription {
     /// The push service the token belongs to.
     pub service: PushService,
@@ -196,6 +198,7 @@ impl PushSubscription {
 
 /// When a push reached the app.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum PushEvent {
     /// Arrived while the app is open (on iOS the banner shows too).
     Received,
@@ -209,6 +212,7 @@ pub enum PushEvent {
 
 /// A push notification the app received.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct PushMessage {
     /// How the push reached the app.
     pub event: PushEvent,
@@ -303,6 +307,7 @@ impl PushMessage {
 /// A Live Activity's push token (iOS 16.1+), for updating it from your
 /// server (`apns-push-type: liveactivity`, topic `<bundle id>.push-type.liveactivity`).
 #[derive(Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct ActivityPushToken {
     /// The activity, or `None` for the push-to-start token (iOS 17.2+): it
     /// lets your server start an activity of `kind`.

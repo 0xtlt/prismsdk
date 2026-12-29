@@ -67,6 +67,7 @@ pub type IdSet<K> = HashSet<K, std::hash::BuildHasherDefault<IdHasher>>;
 
 /// What backends need to know about the environment to render.
 #[derive(Clone, Debug, PartialEq, Default)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct RenderEnvironment {
     /// BCP 47 tag (`lang` attribute on the web).
     pub lang: String,
@@ -93,6 +94,7 @@ pub struct RenderEnvironment {
 #[derive(Clone, Debug, PartialEq)]
 // Styles are the big variant; patches are short-lived.
 #[allow(clippy::large_enum_variant)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum Patch {
     /// Which swipe directions a node listens to.
     SetSwipe {
@@ -169,6 +171,7 @@ pub enum Patch {
         /// The node.
         id: NodeId,
         /// The new style.
+        #[cfg_attr(feature = "ota", serde(with = "crate::style::transferred"))]
         style: Style,
     },
     /// Text content, button label, or text input value.
@@ -541,6 +544,7 @@ pub enum Patch {
 
 /// An event reported by a backend.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum UiEvent {
     /// A button or clickable view was activated.
     Click(NodeId),
@@ -934,7 +938,7 @@ pub struct Reconciler {
     nodes: IdMap<NodeId, MNode>,
     root: Option<NodeId>,
     entity_roots: IdMap<EntityId, NodeId>,
-    next_id: NodeId,
+    pub(crate) next_id: NodeId,
     click: IdMap<NodeId, Handler<ClickEvent>>,
     input: IdMap<NodeId, Handler<InputEvent>>,
     rich_input: IdMap<NodeId, Handler<RichInputEvent>>,

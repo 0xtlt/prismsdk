@@ -9,6 +9,7 @@ prism run <target> [options]            Build and run
 prism dev <target> [options]            Run, rebuild and restart on save (keeps the screen)
 prism build <target> [options]          Build release artifacts
 prism publish <target> [options]        Upload a store build (or notarize, macOS --direct)
+prism ota <init|build>                  Configure or build a signed Rust update
 prism config [--flavor <name>]          Print the resolved, validated Prism.toml
 prism devices                           List simulators, emulators and devices
 ```
@@ -43,6 +44,22 @@ shipping](platforms/windows.md#running-and-shipping)).
 The bundling scripts and the platform sources (the Swift bridge and widget
 extension, the Android Java host) are embedded in the binary and written under
 `<target dir>/prism/platform` when they change, so projects need nothing else.
+
+## Signed updates
+
+`prism ota check [--flavor <name>] [--code-only]` compiles the app
+and checks startup without a private key or an `[updates]` section.
+It lists detected native methods and reports when the first render
+requires an installed build. It also runs automatically before signing.
+
+`prism ota init --url <https-url> --key <new-file>` creates an external
+signing key and adds `[updates]` to `Prism.toml`. Ship the enabled native
+build once. Edit ordinary Rust files and run
+`prism ota build --revision <n> --key <file> [--flavor <name>] [--code-only]`
+to create one signed package to serve at that URL. The CLI includes the
+project's pictures and runtime fonts by default. Pass `--code-only` to
+skip the assets directory. See [signed app updates](guide/ota.md) for
+compatibility, testing and recovery.
 
 ## `Prism.toml`
 

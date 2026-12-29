@@ -8,6 +8,7 @@
 
 /// What an element *is* for assistive technologies.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum Role {
     /// Performs an action when activated.
     Button,
@@ -120,6 +121,7 @@ impl Role {
 
 /// The accessibility description of a node.
 #[derive(Clone, Debug, PartialEq, Default)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct Accessibility {
     /// What the element is. `None` lets the backend infer it (a clickable `div` becomes a button).
     pub role: Option<Role>,
@@ -157,6 +159,7 @@ pub struct Accessibility {
 
 /// A tooltip (#216): the platform's own, with its own delay.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum Tooltip {
     /// This text.
     Text(String),

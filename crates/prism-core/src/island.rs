@@ -40,6 +40,7 @@ use crate::style::{Style, Styled};
 
 /// Where an island's custom element is defined.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum IslandSource {
     /// A WASM island crate built by `prism` (`[web] islands` in
     /// `Prism.toml`), by name: `"chart"` defines `<prism-island-chart>`.

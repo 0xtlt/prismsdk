@@ -18,6 +18,8 @@ categories = ["gui"]
 name = "prism_core"
 
 [features]
+# The app protocol serializes Prism’s inputs and outputs, never user entities.
+ota = ["serde/rc"]
 default = ["gltf"]
 # glTF 2.0 model import (`scene3d::gltf`, `Model::from_glb`/`from_gltf`).
 # Without it the importer returns `ModelError::Unsupported`.

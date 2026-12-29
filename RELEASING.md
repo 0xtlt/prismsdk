@@ -108,9 +108,10 @@ the table is the same order for publishing crate by crate.
 | 13 | `prismsdk-linux` | core, native, push |
 | 14 | `prismsdk-android` | core, native, push |
 | 15 | `prismsdk-windows` | core, native, http, build (build script) |
-| 16 | `prismsdk` | core, ui, http, web, db and the six backends |
-| 17 | `prismsdk-cli` | apple-build, build |
-| 18 | `prismsdk-island` | – (islands' WASM side; built for `wasm32-unknown-unknown`) |
+| 16 | `prismsdk-ota` | core, http, db (optional) |
+| 17 | `prismsdk` | core, ui, http, ota, web, db and the six backends |
+| 18 | `prismsdk-cli` | apple-build, build, ota |
+| 19 | `prismsdk-island` | – (islands' WASM side; built for `wasm32-unknown-unknown`) |
 
 Publishing must happen from macOS with Xcode (the release workflow runs on
 `macos-15`): verifying `prism-macos`, `prism-ios` and `prism-watchos`
@@ -134,15 +135,15 @@ crate by crate instead, in the order above, and wait when crates.io asks to
 for c in prismsdk-core prismsdk-push prismsdk-apple-build prismsdk-build \
          prismsdk-http prismsdk-ui prismsdk-native prismsdk-web prismsdk-db \
          prismsdk-macos prismsdk-ios prismsdk-watchos prismsdk-linux \
-         prismsdk-android prismsdk-windows prismsdk prismsdk-cli \
+         prismsdk-android prismsdk-windows prismsdk-ota prismsdk prismsdk-cli \
          prismsdk-island; do
   cargo publish -p "$c" || break
 done
 ```
 
 Run the loop again after the wait: remove the crates already published from
-the list first (publishing a version twice is an error). The thirteen crates
-after the first five take about 130 minutes. Alternatively, ask help@crates.io for a
+the list first (publishing a version twice is an error). The fourteen crates
+after the first five take about 140 minutes. Alternatively, ask help@crates.io for a
 temporary higher limit before the release.
 
 On crates.io every crate is named `prismsdk*` (`prism`, `prism-core` and

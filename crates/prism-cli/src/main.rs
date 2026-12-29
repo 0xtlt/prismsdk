@@ -24,6 +24,7 @@ mod jwt;
 mod linux;
 mod msix;
 mod new;
+mod ota;
 mod play;
 mod privacy;
 mod publish;
@@ -50,6 +51,7 @@ USAGE:
     prism dev <target> [options]            Run, rebuild and restart on save (keeps the screen)
     prism build <target> [options]          Build release artifacts
     prism publish <target> [options]        Upload a store build (or notarize, macOS --direct)
+    prism ota <init|check|build>            Prepare a signed update (see prism ota --help)
     prism config [--flavor <name>]          Print the resolved, validated Prism.toml
     prism devices                           List simulators, emulators and devices
 
@@ -195,6 +197,9 @@ fn check_flags(target: Target, o: &Options) -> Result<(), String> {
 }
 
 fn main() -> ExitCode {
+    if let Some(code) = ota::compiler() {
+        return code;
+    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     match run(&args) {
         Ok(()) => ExitCode::SUCCESS,
@@ -260,6 +265,7 @@ fn run(args: &[String]) -> Result<(), String> {
             print!("{}", project.resolved_toml()?);
             Ok(())
         }
+        "ota" => ota::run(&args[1..]),
         "publish" => {
             let target = parse_target(args.get(1).map(String::as_str)).ok_or(
                 "usage: prism publish <android|ios|tvos|watchos|visionos|macos> [--flavor <name>] [--dry-run]",
@@ -401,12 +407,19 @@ fn announce_build(
 fn run_target(p: &Project, target: Target, o: &Options) -> Result<(), String> {
     match target {
         Target::Ios | Target::Tvos | Target::Watchos | Target::Visionos | Target::Android => {
-            apple_script(p, target, o, false)
+            apple_script(p, target, o, false)?;
+            ota::built(p, false)
         }
-        Target::Macos if o.bundle => apple_script(p, Target::Macos, o, false),
+        Target::Macos if o.bundle => {
+            apple_script(p, Target::Macos, o, false)?;
+            ota::built(p, false)
+        }
         _ => {
             // Linux (on Linux) runs like macOS: the native binary.
             build(p, target, o)?;
+            if target != Target::Web {
+                ota::built(p, false)?;
+            }
             let status = spawn(p, target, o, &[])?
                 .wait()
                 .map_err(|e| e.to_string())?;
@@ -478,7 +491,11 @@ fn build_target(p: &Project, target: Target, o: &Options) -> Result<(), String> 
         | Target::Watchos
         | Target::Visionos
         | Target::Android => apple_script(p, target, o, true),
+    }?;
+    if target != Target::Web {
+        ota::built(p, true)?;
     }
+    Ok(())
 }
 
 /// `cargo build` for the web server or the native binary (macOS, Linux,
@@ -505,10 +522,15 @@ fn build(p: &Project, target: Target, o: &Options) -> Result<(), String> {
         // A separate target dir: switching web ↔ native doesn't rebuild everything.
         cmd.args(["--no-default-features", "--features", "web", "--target-dir"])
             .arg(p.target_dir.join("web"));
-    } else if target == Target::Macos {
+    } else {
         // The code of the protected resources `[permissions]` declares, as in
         // `macos-app.sh`'s build: the two share their artifacts.
-        let features = p.permission_features();
+        let mut features = if target == Target::Macos {
+            p.permission_features()
+        } else {
+            Vec::new()
+        };
+        ota::configure(p, &mut cmd, &mut features)?;
         if !features.is_empty() {
             cmd.arg("--features").arg(features.join(","));
         }
@@ -677,7 +699,8 @@ fn apple_command(
     }
     // The prismsdk features `[permissions]` turn on, for every cargo build
     // the script runs (`--features prism/location,…`).
-    let features = p.permission_features();
+    let mut features = p.permission_features();
+    ota::configure(p, &mut cmd, &mut features)?;
     if !features.is_empty() {
         cmd.env("PRISM_FEATURES", features.join(","));
     } else if let Some(name) = p

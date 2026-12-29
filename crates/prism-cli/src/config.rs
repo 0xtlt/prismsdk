@@ -354,6 +354,8 @@ pub struct Manifest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub store: Option<StoreManifest>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updates: Option<crate::ota::Settings>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ios: Option<IosManifest>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub macos: Option<ApplePlatformManifest>,
@@ -1233,6 +1235,9 @@ fn validate_manifest(
     let ios = manifest.ios.as_ref();
     let network = manifest.network.as_ref();
     let web = manifest.web.as_ref();
+    if let Some(settings) = &manifest.updates {
+        settings.validate()?;
+    }
 
     let package = app
         .and_then(|a| non_empty(&a.package))

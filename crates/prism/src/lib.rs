@@ -19,6 +19,7 @@
 //! | `native` (default) | the native backend for the compilation target |
 //! | `web` | the web backend (`prism::web`): a server, or a router inside Axum |
 //! | `db` | SQL with sqlx (`prism::db`) |
+//! | `ota` | Experimental signed application updates (`prism::ota`) |
 //!
 //! Backends are separate crates behind the [`Backend`] patch protocol; adding
 //! a platform means adding a crate that implements
@@ -62,6 +63,9 @@ pub use prism_http as http;
 /// OAuth 2 / OpenID Connect sign-in with PKCE, in the system's sign-in
 /// browser: `OAuth::google(id).sign_in(&cx).await`.
 pub use prism_http::oauth;
+/// Signed application updates (experimental, `ota` feature).
+#[cfg(feature = "ota")]
+pub use prism_ota as ota;
 /// The web backend as a library (`web` feature): mount the app in Axum or
 /// any server, export hashed static files for a CDN. See [`Application::web_app`].
 #[cfg(feature = "web")]
@@ -526,6 +530,16 @@ impl Application {
             let root = init(app);
             app.set_root(root);
         });
+        #[cfg(all(feature = "ota", target_os = "wasi"))]
+        {
+            prism_ota::app::register(init, self.config);
+        }
+        #[cfg(not(all(feature = "ota", target_os = "wasi")))]
+        self.start_backend(init);
+    }
+
+    #[cfg(not(all(feature = "ota", target_os = "wasi")))]
+    fn start_backend(self, init: AppInit) {
         let config = self.config;
 
         // Build tooling: `PRISM_DESCRIBE=<question>` prints what the bundlers
@@ -547,6 +561,8 @@ impl Application {
             std::process::exit(2);
         }
 
+        #[cfg(all(feature = "ota", not(feature = "web"), not(target_arch = "wasm32")))]
+        let init = prism_ota::app::wrap(init);
         #[cfg(feature = "web")]
         {
             prism_web::run_app(self.web.apply(prism_web::WebApp::new(config, init)));
@@ -613,6 +629,7 @@ impl Application {
 }
 
 /// The questions `PRISM_DESCRIBE` answers.
+#[cfg(not(all(feature = "ota", target_os = "wasi")))]
 const DESCRIBE_QUESTIONS: [&str; 7] = [
     "all",
     "assets",
@@ -631,6 +648,7 @@ const DESCRIBE_QUESTIONS: [&str; 7] = [
 /// background tasks (`BGTaskScheduler` identifiers), Live Activities, widget
 /// buttons (App Intents) and car screen (CarPlay, Android Auto). `all`
 /// answers everything in one JSON object, so the app's `init` runs once.
+#[cfg(not(all(feature = "ota", target_os = "wasi")))]
 fn describe(question: &str, config: &AppConfig, init: &AppInit) -> Option<String> {
     let assets = || config.assets.clone().unwrap_or_default();
     if question == "assets" {

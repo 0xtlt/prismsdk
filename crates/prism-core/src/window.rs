@@ -98,6 +98,7 @@ impl WindowChrome {
 /// corner: leave room for them in the app's title bar
 /// ([`insets`](Self::insets)).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct WindowControls {
     /// Distance of their left edge from the window's left edge.
     pub x: f32,

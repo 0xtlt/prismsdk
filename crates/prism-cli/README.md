@@ -13,6 +13,7 @@ prism dev android        # the running emulator or a USB phone
 prism build macos        # release .app with widgets and icon
 prism dev windows        # on Windows: a WinUI window
 prism build windows      # a zip: the app and its WinUI runtime (from any OS)
+prism ota --help         # optional signed app updates
 prism devices            # simulators, paired iPhones, Android devices
 ```
 

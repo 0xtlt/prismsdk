@@ -23,6 +23,7 @@ use crate::style::Transition;
 /// A visual offset, scale and rotation around the center. It never changes
 /// the layout: neighbours stay where they are (like CSS `transform`).
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct Transform {
     /// Points, right (trailing in right-to-left layouts).
     pub x: f32,
@@ -139,6 +140,7 @@ impl Transform {
 /// A visual state to animate from or to. Unset fields keep the element's own
 /// value.
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct Pose {
     /// Opacity, `0.0..=1.0`.
     pub opacity: Option<f32>,
@@ -243,6 +245,7 @@ impl Pose {
 
 /// How an element enters, leaves and loops.
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct Animations {
     /// Shown from this pose, animated to the element's style.
     pub enter: Option<Pose>,

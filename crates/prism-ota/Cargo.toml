@@ -1,0 +1,44 @@
+[package]
+name = "prismsdk-ota"
+description = "Experimental signed Rust application updates for Prism."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+documentation = "https://docs.rs/prismsdk-ota"
+readme = "README.md"
+
+[lib]
+name = "prism_ota"
+
+[features]
+app = ["prism-core/ota", "prism-http/ota", "dep:scoped-tls", "dep:inventory"]
+db = ["app", "dep:prism-db"]
+
+[dependencies]
+prism-db = { workspace = true, features = ["ota"], optional = true }
+prism-core = { workspace = true, optional = true }
+prism-http = { workspace = true, optional = true }
+serde = { version = "1", features = ["derive"] }
+serde_json.workspace = true
+
+# Only native hosts instantiate the interpreter and verify signatures.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+ring = "0.17"
+inventory = { version = "0.3", optional = true }
+scoped-tls = { version = "1", optional = true }
+prism-core.workspace = true
+prism-http.workspace = true
+wasmi = { version = "2.0.6", default-features = false, features = ["std", "stable", "validate", "auto-dispatch"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+prism-testing = { package = "prismsdk-testing", path = "../prism-testing" }
+wat = "=1.245.1"
+tempfile = "3"
+
+[[example]]
+name = "counter_update"
+crate-type = ["cdylib"]

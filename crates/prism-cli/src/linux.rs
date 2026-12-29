@@ -81,6 +81,9 @@ pub fn docker_args(p: &Project, platform: &Path, out: &Path) -> Result<Vec<Strin
         args.push(format!("{k}={v}"));
     }
     let mut env = package_env(p);
+    if let Some(feature) = crate::ota::docker(p, &mut args)? {
+        env.push(("PRISM_FEATURES", feature));
+    }
     // Its own target dir: the host's (maybe a symlink) holds macOS builds.
     env.push(("CARGO_TARGET_DIR", "/out/target".into()));
     env.push(("PRISM_LINUX_OUT", "/out".into()));
@@ -108,6 +111,9 @@ pub fn build(p: &Project) -> Result<(), String> {
         let out = p.platform_out_dir("linux");
         let mut cmd = Command::new("bash");
         p.apply_compile_env(&mut cmd);
+        let mut features = Vec::new();
+        crate::ota::configure(p, &mut cmd, &mut features)?;
+        cmd.env("PRISM_FEATURES", features.join(","));
         cmd.arg(platform.join("scripts/linux-package.sh"))
             .arg(&p.package)
             .current_dir(&p.root)

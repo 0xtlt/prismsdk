@@ -53,6 +53,9 @@ pub mod svg;
 pub mod table;
 mod task;
 pub mod text_edit;
+#[cfg(feature = "ota")]
+#[doc(hidden)]
+pub mod update;
 pub mod video;
 pub mod web_view;
 mod widget_links;
@@ -280,6 +283,8 @@ pub trait Backend {
 pub struct Runtime {
     /// The app state: entities, globals and platform services.
     pub app: App,
+    #[cfg(all(feature = "ota", not(target_arch = "wasm32")))]
+    deferred_patches: Vec<Patch>,
     reconciler: Reconciler,
     /// `prism dev`: where the current route is saved, so a restart reopens it.
     dev_state: Option<(std::path::PathBuf, String)>,
@@ -297,6 +302,30 @@ struct DragSession {
     source: NodeId,
     payload: DragPayload,
     over: Option<(NodeId, Point)>,
+}
+
+// One runtime owns the entities for a window. With an active app update,
+// forward backend inputs before the native reconciler can see them.
+macro_rules! forward {
+    ($rt:ident, $event:ident $(($($arg:expr),*))? $(=> $out:ident)?) => {
+        #[cfg(all(feature = "ota", not(target_arch = "wasm32")))]
+        if $rt.app.update.is_some() {
+            return forward!(@result $rt.forward(update::Event::$event $(($($arg),*))?) $(, $out)?);
+        }
+    };
+    (@result $frame:expr) => { $frame.patches };
+    (@result $frame:expr, task) => { $frame.task };
+    (@result $frame:expr, id) => { $frame.task.unwrap_or_default() };
+    (@result $frame:expr, silent) => {{ let _ = $frame; }};
+}
+
+macro_rules! query {
+    ($rt:ident, $question:ident($($arg:expr),*) => $out:ident) => {
+        #[cfg(all(feature = "ota", not(target_arch = "wasm32")))]
+        if let Some(session) = &$rt.app.update {
+            return session.driver.query(update::Query::$question($($arg),*)).$out;
+        }
+    };
 }
 
 impl Runtime {
@@ -354,6 +383,8 @@ impl Runtime {
         init(&mut app);
         Runtime {
             app,
+            #[cfg(all(feature = "ota", not(target_arch = "wasm32")))]
+            deferred_patches: Vec::new(),
             reconciler: Reconciler::new(),
             dev_state: std::env::var_os("PRISM_DEV_STATE").map(|p| (p.into(), String::new())),
             across_key: None,
@@ -363,6 +394,7 @@ impl Runtime {
 
     /// Renders what is dirty (everything on first call) and returns the patches.
     pub fn render(&mut self) -> Vec<Patch> {
+        forward!(self, Render);
         task::poll_tasks(&mut self.app);
         self.app.flush_effects();
         self.render_dirty()
@@ -399,6 +431,7 @@ impl Runtime {
 
     /// Runs the handler for `event`, then re-renders the entities it touched.
     pub fn dispatch(&mut self, event: UiEvent) -> Vec<Patch> {
+        forward!(self, Ui(event));
         // Answers to the field that reported the event (#217), after the
         // render.
         let mut answers = Vec::new();
@@ -917,17 +950,29 @@ impl Runtime {
     /// Backends call it when woken (see `RuntimeOptions::wake_ui`) and at
     /// [`next_timer`](Runtime::next_timer).
     pub fn poll(&mut self) -> Vec<Patch> {
+        forward!(self, Poll);
         task::poll_tasks(&mut self.app);
         self.app.flush_effects();
         if self.app.has_dirty() {
             self.render_dirty()
         } else {
-            Vec::new()
+            self.with_deferred(Vec::new())
         }
+    }
+
+    fn with_deferred(&mut self, patches: Vec<Patch>) -> Vec<Patch> {
+        #[cfg(all(feature = "ota", not(target_arch = "wasm32")))]
+        if !self.deferred_patches.is_empty() {
+            let mut first = std::mem::take(&mut self.deferred_patches);
+            first.extend(patches);
+            return first;
+        }
+        patches
     }
 
     /// The mounted node named `name` (`.id(name)`), if any.
     pub fn node_named(&self, name: &str) -> Option<NodeId> {
+        query!(self, Named(name.into()) => id);
         self.reconciler.node_named(name)
     }
 
@@ -937,6 +982,10 @@ impl Runtime {
     /// this is true, checking after each commit, and calls
     /// [`frame`](Self::frame) on each refresh.
     pub fn wants_frames(&self) -> bool {
+        #[cfg(all(feature = "ota", not(target_arch = "wasm32")))]
+        if let Some(session) = &self.app.update {
+            return session.frame.wants_frames;
+        }
         self.app.wants_frames()
     }
 
@@ -945,6 +994,7 @@ impl Runtime {
     /// [`next_timer`](Self::next_timer) and [`poll`](Self::poll).
     pub fn set_native_frames(&mut self, native: bool) {
         self.app.set_native_frames(native);
+        forward!(self, NativeFrames(native) => silent);
     }
 
     /// A refresh of the display (#311): runs the frame callbacks with the
@@ -957,23 +1007,55 @@ impl Runtime {
         timestamp: std::time::Instant,
         target: std::time::Instant,
     ) -> Vec<Patch> {
+        forward!(
+            self,
+            Frame(
+                timestamp.elapsed(),
+                target.saturating_duration_since(timestamp)
+            )
+        );
         self.app.run_frame(timestamp, target);
         self.poll()
     }
 
     /// When the earliest pending timer is due, if any.
     pub fn next_timer(&self) -> Option<std::time::Instant> {
+        #[cfg(all(feature = "ota", not(target_arch = "wasm32")))]
+        if !self.deferred_patches.is_empty() {
+            return Some(std::time::Instant::now());
+        }
+        #[cfg(all(feature = "ota", not(target_arch = "wasm32")))]
+        if let Some(session) = &self.app.update {
+            if self.app.executor.has_ready() {
+                return Some(std::time::Instant::now());
+            }
+            return self
+                .app
+                .executor
+                .next_timer()
+                .into_iter()
+                .chain(session.deadline)
+                .min();
+        }
         self.app.executor.next_timer()
     }
 
     /// Whether async tasks are alive (e.g. waiting on the network).
     pub fn has_tasks(&self) -> bool {
+        #[cfg(all(feature = "ota", not(target_arch = "wasm32")))]
+        if let Some(session) = &self.app.update {
+            return session.frame.has_tasks || self.app.executor.has_tasks();
+        }
         self.app.executor.has_tasks()
     }
 
     /// Whether `background` work (HTTP, database, files) is running on
     /// other threads: backends that cannot be woken directly poll meanwhile.
     pub fn has_background_work(&self) -> bool {
+        #[cfg(all(feature = "ota", not(target_arch = "wasm32")))]
+        if self.app.update.is_some() && self.app.executor.has_ready() {
+            return true;
+        }
         self.app.executor.has_background_work()
     }
 
@@ -981,12 +1063,14 @@ impl Runtime {
     /// a backend extends a pointer drag from it into the other fields of
     /// that group (`UiEvent::SelectionAcross`).
     pub fn selection_group(&self, field: NodeId) -> Option<NodeId> {
+        query!(self, Group(field) => id);
         self.reconciler.group_of(field)
     }
 
     /// The text fields of selection group `group` (#231), in document
     /// order: where a backend looks for the field under a pointer drag.
     pub fn selection_group_fields(&self, group: NodeId) -> Vec<NodeId> {
+        query!(self, Fields(group) => fields);
         self.reconciler
             .group_fields(group)
             .into_iter()
@@ -1001,6 +1085,7 @@ impl Runtime {
     /// it and dispatches `UiEvent::TypeAcross` with the text (`""` for a
     /// deletion), after the field's own callback returned.
     pub fn takes_text_across(&self, field: NodeId) -> bool {
+        query!(self, Across(field) => yes);
         self.app.platform() != Platform::Web && self.reconciler.across_text(field, "x").is_some()
     }
 
@@ -1015,6 +1100,7 @@ impl Runtime {
     /// then dispatched (`UiEvent::Key` with the same key and modifiers);
     /// a key the backend did not ask about stays the field's.
     pub fn consumes_key_event(&mut self, focused: Option<NodeId>, key: &KeyEvent) -> bool {
+        query!(self, KeyEvent(focused, key.clone()) => yes);
         let across = self.app.platform() != Platform::Web
             && self.reconciler.across_key(focused, key).is_some();
         if across {
@@ -1060,12 +1146,19 @@ impl Runtime {
         key: &str,
         edges: Option<CaretEdges>,
     ) -> bool {
+        query!(self, Key(focused, key.into(), edges) => yes);
         self.reconciler.consumes_key(focused, key, edges)
     }
 
     /// Platform work requested by the app (widgets, Live Activities,
     /// notifications). Backends call this after each render or dispatch.
     pub fn take_requests(&mut self) -> Vec<PlatformRequest> {
+        #[cfg(all(feature = "ota", not(target_arch = "wasm32")))]
+        if let Some(session) = &mut self.app.update {
+            let mut requests = std::mem::take(&mut self.app.surfaces.requests);
+            requests.append(&mut session.frame.requests);
+            return requests;
+        }
         self.app.take_requests()
     }
 
@@ -1077,6 +1170,7 @@ impl Runtime {
     /// from a drawing of the widgets replaced too long ago, runs nothing
     /// and redraws the widgets (they showed an old drawing).
     pub fn open_link(&mut self, path: &str) -> Vec<Patch> {
+        forward!(self, Link(path.into()));
         if let Some(action) = WidgetAction::from_link(path) {
             let token = WidgetAction::link_token(path);
             match self.app.check_widget_link(&action, token.as_deref()) {
@@ -1098,6 +1192,7 @@ impl Runtime {
 
     /// A car screen (CarPlay, Android Auto) shows the app, or stopped.
     pub fn car_connected(&mut self, connected: bool) -> Vec<Patch> {
+        forward!(self, CarConnected(connected));
         self.app.set_car_connected(connected);
         self.app.flush_effects();
         self.render_dirty()
@@ -1105,6 +1200,7 @@ impl Runtime {
 
     /// An item or button of the car's templates was selected (its `id`).
     pub fn car_select(&mut self, id: u64) -> Vec<Patch> {
+        forward!(self, CarSelect(id));
         self.app.car_select(id);
         task::poll_tasks(&mut self.app);
         self.app.flush_effects();
@@ -1113,6 +1209,7 @@ impl Runtime {
 
     /// The car went back to screen `depth` (0: the root).
     pub fn car_back(&mut self, depth: usize) -> Vec<Patch> {
+        forward!(self, CarBack(depth));
         self.app.car_back(depth);
         self.app.flush_effects();
         self.render_dirty()
@@ -1125,6 +1222,7 @@ impl Runtime {
         response: surfaces::NotificationResponse,
         link: Option<String>,
     ) -> Vec<Patch> {
+        forward!(self, Notification(response, link));
         self.app.notification_response(response, link);
         task::poll_tasks(&mut self.app);
         self.app.flush_effects();
@@ -1137,6 +1235,7 @@ impl Runtime {
         &mut self,
         result: Result<push::PushSubscription, device::DeviceError>,
     ) -> Vec<Patch> {
+        forward!(self, PushRegistered(result));
         self.app.push_registered(result);
         self.poll()
     }
@@ -1145,6 +1244,7 @@ impl Runtime {
     /// `display`: the platform does not show pushes itself, so a visible
     /// one becomes a notification while the app is in the background.
     pub fn push_received(&mut self, push: push::PushMessage, display: bool) -> Vec<Patch> {
+        forward!(self, PushReceived(push, display));
         self.app.push_received(push, display);
         task::poll_tasks(&mut self.app);
         self.app.flush_effects();
@@ -1156,6 +1256,7 @@ impl Runtime {
     /// [`is_task_running`](Self::is_task_running), then tell the platform),
     /// or `None` if the app has no such job.
     pub fn run_background_push(&mut self, push: push::PushMessage) -> Option<u64> {
+        forward!(self, BackgroundPush(push) => task);
         let handle = self.app.start_background_push(push);
         task::poll_tasks(&mut self.app);
         self.app.flush_effects();
@@ -1168,6 +1269,7 @@ impl Runtime {
     /// [`is_task_running`](Self::is_task_running) and tell the platform
     /// when it is done.
     pub fn run_widget_action(&mut self, action: WidgetAction) -> u64 {
+        forward!(self, WidgetAction(action) => id);
         let handle = self.app.start_widget_action(action);
         task::poll_tasks(&mut self.app);
         self.app.flush_effects();
@@ -1183,6 +1285,7 @@ impl Runtime {
     /// [`is_task_running`](Self::is_task_running), or `None` when there is
     /// nothing to wait for (no hook, or a refresh of the kind just ended).
     pub fn refresh_widget(&mut self, kind: &str) -> Option<u64> {
+        forward!(self, RefreshWidget(kind.into()) => task);
         let task = self.app.start_widget_refresh(kind);
         task::poll_tasks(&mut self.app);
         self.app.flush_effects();
@@ -1191,6 +1294,7 @@ impl Runtime {
 
     /// A Live Activity push token arrived or changed.
     pub fn activity_push_token(&mut self, token: push::ActivityPushToken) -> Vec<Patch> {
+        forward!(self, ActivityToken(token));
         self.app.activity_push_token(token);
         self.poll()
     }
@@ -1233,7 +1337,7 @@ impl Runtime {
             *saved = path.to_string();
             let _ = std::fs::write(file, path);
         }
-        patches
+        self.with_deferred(patches)
     }
 
     /// A backend's answer to device call `id`. Returns the resulting patches.
@@ -1242,12 +1346,14 @@ impl Runtime {
         id: u64,
         result: Result<device::DeviceValue, device::DeviceError>,
     ) -> Vec<Patch> {
+        forward!(self, DeviceReply(id, result));
         self.app.device_reply(id, result);
         self.poll()
     }
 
     /// A sensor event for stream `id`. Returns the resulting patches.
     pub fn device_event(&mut self, id: u64, event: device::DeviceEvent) -> Vec<Patch> {
+        forward!(self, DeviceEvent(id, event));
         self.app.device_event(id, event);
         self.poll()
     }
@@ -1256,6 +1362,7 @@ impl Runtime {
     /// breakpoint). Returns the resulting patches.
     pub fn set_viewport(&mut self, width: f32, height: f32) -> Vec<Patch> {
         self.app.set_viewport((width, height));
+        forward!(self, Viewport(width, height));
         self.poll()
     }
 
@@ -1266,6 +1373,10 @@ impl Runtime {
     /// the resulting patches.
     pub fn set_window(&mut self, width: f32, height: f32, safe_area: style::Edges) -> Vec<Patch> {
         self.app.set_window((width, height), safe_area);
+        forward!(
+            self,
+            Metrics(width, height, safe_area, self.app.scale_factor())
+        );
         self.poll()
     }
 
@@ -1277,6 +1388,15 @@ impl Runtime {
     /// runs the handlers once for both.
     pub fn set_scale_factor(&mut self, scale: f32) -> Vec<Patch> {
         self.app.set_scale_factor(scale);
+        forward!(
+            self,
+            Metrics(
+                self.app.window_size().0,
+                self.app.window_size().1,
+                self.app.safe_area(),
+                scale
+            )
+        );
         self.poll()
     }
 
@@ -1294,6 +1414,7 @@ impl Runtime {
     ) -> Vec<Patch> {
         self.app
             .set_window_metrics((width, height), safe_area, scale);
+        forward!(self, Metrics(width, height, safe_area, scale));
         self.poll()
     }
 
@@ -1306,6 +1427,7 @@ impl Runtime {
         controls: Option<WindowControls>,
     ) -> Vec<Patch> {
         self.app.set_window_chrome_state(fullscreen, controls);
+        forward!(self, Chrome(fullscreen, controls));
         self.poll()
     }
 
@@ -1313,6 +1435,7 @@ impl Runtime {
     /// Re-renders everything if anything differs. Returns the resulting patches.
     pub fn set_device_info(&mut self, info: DeviceInfo) -> Vec<Patch> {
         self.app.set_device_info(info);
+        forward!(self, DeviceInfo(self.app.device_info()));
         self.poll()
     }
 
@@ -1321,11 +1444,13 @@ impl Runtime {
     /// everything if anything differs. Returns the resulting patches.
     pub fn set_capabilities(&mut self, caps: Capabilities) -> Vec<Patch> {
         self.app.update_capabilities(caps);
+        forward!(self, Capabilities(caps));
         self.poll()
     }
 
     /// Another device changed these synced keys. Returns the resulting patches.
     pub fn cloud_changed(&mut self, keys: &[String]) -> Vec<Patch> {
+        forward!(self, Cloud(keys.to_vec()));
         self.app.cloud_changed(keys);
         self.poll()
     }
@@ -1333,6 +1458,7 @@ impl Runtime {
     /// Runs ready tasks without rendering: for apps launched in the
     /// background with no UI yet (the first `render` draws everything).
     pub fn poll_headless(&mut self) {
+        forward!(self, Headless => silent);
         task::poll_tasks(&mut self.app);
         self.app.flush_effects();
     }
@@ -1340,6 +1466,7 @@ impl Runtime {
     /// The app moved on or off screen. Returns the resulting patches.
     pub fn set_lifecycle(&mut self, phase: Lifecycle) -> Vec<Patch> {
         self.app.set_lifecycle(phase);
+        forward!(self, Lifecycle(phase));
         task::poll_tasks(&mut self.app);
         self.app.flush_effects();
         self.render_dirty()
@@ -1349,6 +1476,7 @@ impl Runtime {
     /// (watch it with [`is_task_running`](Self::is_task_running) and tell the
     /// platform when it is done), or `None` if no such task is registered.
     pub fn run_background_task(&mut self, id: &str) -> Option<u64> {
+        forward!(self, BackgroundTask(id.into()) => task);
         let handle = self.app.start_background_task(id)?;
         task::poll_tasks(&mut self.app);
         self.app.flush_effects();
@@ -1357,21 +1485,32 @@ impl Runtime {
 
     /// Whether the task returned by [`run_background_task`](Self::run_background_task) is still running.
     pub fn is_task_running(&self, id: u64) -> bool {
+        query!(self, Task(id) => yes);
         self.app.executor.is_running(id)
     }
 
     /// Whether a task asked to finish in the background.
     pub fn wants_background_time(&self) -> bool {
+        #[cfg(all(feature = "ota", not(target_arch = "wasm32")))]
+        if let Some(session) = &self.app.update {
+            return session.frame.wants_background_time
+                || self.app.executor.wants_background_time();
+        }
         self.app.executor.wants_background_time()
     }
 
     /// Stops a task (e.g. the platform's background time expired).
     pub fn cancel_task(&mut self, id: u64) {
+        forward!(self, Cancel(id) => silent);
         self.app.executor.cancel(id);
     }
 
     /// Entity renders performed by the last render (for tests and profiling).
     pub fn last_render_count(&self) -> usize {
+        #[cfg(all(feature = "ota", not(target_arch = "wasm32")))]
+        if let Some(session) = &self.app.update {
+            return session.frame.renders;
+        }
         self.reconciler.last_render_count()
     }
 }

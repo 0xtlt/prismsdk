@@ -11,6 +11,7 @@ use crate::style::{Style, StyleContext};
 
 /// One interaction state a style can refine.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum Interaction {
     /// The pointer is over the node (or one of its descendants). Devices
     /// without a pointer never hover; on tvOS the focused node hovers.
@@ -165,10 +166,13 @@ type Rule = Rc<dyn Fn(Style) -> Style>;
 /// into pseudo-class rules. Several states at once apply in the order of
 /// [`Interaction::ALL`] ([`Style::interacted`]).
 #[derive(Clone, Default)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct States {
     /// Each refinement: its state, the group it follows when named (#212).
+    #[cfg_attr(feature = "ota", serde(skip))]
     rules: Vec<(Interaction, Option<Rc<str>>, Rule)>,
     resolved: Vec<(Interaction, Option<Rc<str>>, Style)>,
+    #[cfg_attr(feature = "ota", serde(skip))]
     cx: Option<StyleContext>,
 }
 
@@ -277,6 +281,34 @@ impl Style {
         let mut s = self.clone();
         s.states = States::default();
         s
+    }
+
+    #[cfg(feature = "ota")]
+    pub(crate) fn resolve_width_states(&mut self, original: &Style) {
+        self.resolve_states(original.states.cx.unwrap_or_default());
+    }
+
+    // Platform widgets must still receive the same interaction subscriptions
+    // after a round trip. Only resolved values cross the application boundary.
+    #[cfg(feature = "ota")]
+    pub(crate) fn restore_states(&mut self) {
+        if self.states.resolved.is_empty() {
+            return;
+        }
+        let base = Rc::new(self.without_states());
+        for (interaction, group, style) in &self.states.resolved {
+            let original = base.clone();
+            let refined = style.clone();
+            self.states.rules.push((
+                *interaction,
+                group.clone(),
+                Rc::new(move |mut current| {
+                    current.apply_changes(&original, &refined);
+                    current
+                }),
+            ));
+        }
+        self.states.cx = Some(StyleContext::default());
     }
 
     /// Resolves the interaction refinements against this (already resolved)

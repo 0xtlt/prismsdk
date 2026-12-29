@@ -57,7 +57,9 @@ VERSION="$UPSTREAM-$REVISION"
 ARCH="$(dpkg --print-architecture)"
 
 # 1. The app (release) and what it declares (assets).
-cargo build --release -p "$PKG"
+FEATURES=()
+[[ -n "${PRISM_FEATURES:-}" ]] && FEATURES=(--features "$PRISM_FEATURES")
+cargo build --release -p "$PKG" ${FEATURES[@]+"${FEATURES[@]}"}
 BIN="$TARGET_DIR/release/$PKG"
 ASSETS="$(PRISM_DESCRIBE=assets "$BIN" 2>/dev/null || true)"
 

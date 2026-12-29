@@ -11,6 +11,7 @@ use crate::style::{Color, Style, Styled};
 /// Adding a kind here is the single extension point for new primitives
 /// (image, scroll view, ...): each backend then maps it to a native widget.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum NodeKind {
     /// A flex container (`<div>`, `NSView`, `UIView`).
     View,
@@ -224,6 +225,7 @@ impl NodeKind {
 /// or an assistive technology. `ClickEvent` alone is the event without a
 /// position.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct ClickEvent {
     /// Where the pointer was, in the element's coordinates.
     pub position: Option<crate::events::Point>,
@@ -307,6 +309,7 @@ pub struct InputEvent {
 /// assert_eq!(&text[e.byte_range(text)], "wörld");
 /// ```
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct SelectionEvent {
     /// Where the selection starts, in characters.
     pub start: usize,
@@ -370,6 +373,7 @@ impl From<std::ops::Range<usize>> for SelectionEvent {
 /// assert!(camille.is_caret() && !selection.is_caret());
 /// ```
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct RemoteCaret {
     /// Where the selection started, in characters.
     pub anchor: usize,
@@ -504,6 +508,7 @@ pub struct BackEvent {
 /// How the user closed a sheet, popover or dialog (`on_dismiss`, #156):
 /// a color picker cancels on Escape and keeps the choice on a click outside.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum DismissReason {
     /// Escape (a hardware keyboard), or the TV remote's Menu button.
     Escape,
@@ -621,6 +626,7 @@ pub struct ScrollEvent {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 /// Direction of a horizontal swipe ([`Div::on_swipe`]).
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum SwipeDirection {
     /// Finger moving to the left.
     Left,

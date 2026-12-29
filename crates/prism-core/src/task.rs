@@ -388,6 +388,43 @@ pub(crate) fn run_in_background(job: impl FnOnce() + Send + 'static) {
     pool::global().submit(Box::new(job));
 }
 
+// Only the installed backend owns OS threads. Keep each closure in the
+// application heap and let the host move the interpreter to a worker.
+// Neither captures nor return values need a serialization contract.
+#[cfg(all(feature = "ota", target_os = "wasi"))]
+pub(crate) mod pool {
+    use std::{cell::RefCell, collections::VecDeque};
+    pub(super) type Job = Box<dyn FnOnce() + Send>;
+    thread_local! {
+        static JOBS: RefCell<VecDeque<Job>> = const { RefCell::new(VecDeque::new()) };
+    }
+    pub(super) struct Pool;
+
+    pub(super) fn global() -> Pool {
+        Pool
+    }
+
+    impl Pool {
+        pub(super) fn submit(&self, job: Job) {
+            JOBS.with_borrow_mut(|jobs| jobs.push_back(job));
+        }
+        pub(super) fn max(&self) -> usize {
+            1
+        }
+        pub(super) fn set_max(&self, _: usize) {}
+    }
+    pub(crate) fn pending() -> bool {
+        JOBS.with_borrow(|jobs| !jobs.is_empty())
+    }
+    pub(crate) fn run() {
+        let job = JOBS
+            .with_borrow_mut(VecDeque::pop_front)
+            .expect("pending background job");
+        job();
+    }
+}
+
+#[cfg(not(all(feature = "ota", target_os = "wasi")))]
 /// The bounded, elastic thread pool behind [`AsyncApp::background`].
 mod pool {
     use std::collections::VecDeque;
@@ -530,6 +567,32 @@ pub struct Background<R> {
     /// Set when the future is dropped (its task cancelled): work that has
     /// not started yet is skipped.
     cancelled: Arc<std::sync::atomic::AtomicBool>,
+}
+
+#[cfg(all(target_os = "wasi", feature = "ota"))]
+impl<R: 'static> Background<R> {
+    /// A native backend will provide the value in a subsequent turn.
+    #[doc(hidden)]
+    pub fn from_host() -> (Self, impl FnOnce(R)) {
+        let slot = Arc::new(Mutex::new((None, None::<Waker>)));
+        let pending = Self {
+            slot: slot.clone(),
+            cancelled: Arc::default(),
+        };
+        let cancelled = pending.cancelled.clone();
+        (pending, move |result| {
+            if !cancelled.load(std::sync::atomic::Ordering::SeqCst) {
+                let waker = {
+                    let mut state = slot.lock().unwrap_or_else(|e| e.into_inner());
+                    state.0 = Some(result);
+                    state.1.take()
+                };
+                if let Some(w) = waker {
+                    w.wake();
+                }
+            }
+        })
+    }
 }
 
 impl<R> Drop for Background<R> {

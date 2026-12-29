@@ -41,6 +41,7 @@ use crate::task::AsyncApp;
 
 /// How a secret is kept.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct SecureOptions {
     /// Reading it needs the device owner: biometrics, or the passcode where
     /// biometrics are missing, checked by the system itself (Keychain
@@ -110,6 +111,7 @@ impl SecureOptions {
 
 /// What the device can check the owner with.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum BiometryKind {
     /// No sensor.
     #[default]
@@ -199,6 +201,7 @@ impl Biometry {
 
 /// A request to `authenticate`.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct AuthRequest {
     /// Why: shown in the system prompt (Touch ID, Android, fprintd…). Face ID
     /// shows the Info.plist text (`[permissions] face_id`) instead.
@@ -227,6 +230,7 @@ impl AuthRequest {
 
 /// What Sign in with Apple asks for.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct AppleSignIn {
     /// Ask for the user's email address.
     pub email: bool,
@@ -323,6 +327,7 @@ impl AppleCredential {
 /// A WebAuthn ceremony with the options of the app's own relying party
 /// (#94): [`AsyncApp::webauthn_create`] / [`AsyncApp::webauthn_get`].
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct WebAuthnRequest {
     /// Registers a passkey (`navigator.credentials.create`) rather than
     /// signing in with one (`get`).
@@ -383,6 +388,7 @@ impl std::fmt::Debug for Hidden {
 
 /// A browser sign-in session (OAuth 2 / OpenID Connect): see `prism::oauth`.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct WebAuthRequest {
     /// The authorization URL.
     pub url: String,

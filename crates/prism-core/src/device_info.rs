@@ -32,6 +32,7 @@ use crate::platform::Platform;
 
 /// The shape of the device.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum DeviceKind {
     /// Phones.
     Phone,
@@ -80,6 +81,7 @@ impl DeviceKind {
 
 /// Portrait (taller than wide) or landscape.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum Orientation {
     #[default]
     /// Taller than wide (or square).
@@ -110,10 +112,12 @@ impl Orientation {
 /// How the device is turned, from its natural position, in degrees
 /// clockwise: 0, 90, 180 or 270. Phones: 0 is upright, 180 upside down.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct Rotation(pub u16);
 
 /// How a foldable is folded.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum Posture {
     /// Not foldable, or fully open.
     #[default]
@@ -152,6 +156,7 @@ impl Posture {
 /// The hinge (or gap between two screens) of a foldable, in window
 /// coordinates.
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct Fold {
     /// Left edge, in points.
     pub x: f32,
@@ -170,6 +175,7 @@ pub struct Fold {
 
 /// How the app's window shares the screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum WindowMode {
     /// The whole screen (phones, fullscreen Mac windows, installed web apps).
     #[default]
@@ -206,6 +212,7 @@ impl WindowMode {
 
 /// `major.minor.patch`, compared numerically (`18.10 > 18.9`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct Version {
     /// Major version (`18` in `18.2.1`).
     pub major: u32,
@@ -266,6 +273,7 @@ impl fmt::Display for Version {
 
 /// An operating system.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum OsName {
     /// iOS (iPhones).
     Ios,
@@ -330,6 +338,7 @@ impl OsName {
 
 /// The OS the device runs (on the web: the visitor's device, not the server).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct Os {
     /// Which OS.
     pub name: OsName,
@@ -349,6 +358,7 @@ impl fmt::Display for Os {
 
 /// The screen the window is on.
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct ScreenInfo {
     /// Points (CSS pixels on the web), in the current orientation.
     pub width: f32,
@@ -368,6 +378,7 @@ pub struct ScreenInfo {
 
 /// A browser engine.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum Engine {
     /// Safari, and every iOS browser.
     WebKit,
@@ -394,6 +405,7 @@ impl Engine {
 
 /// The browser showing the app (web only).
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct Browser {
     /// `Safari`, `Chrome`, `Firefox`, `Edge`, `Samsung Internet`, `Opera`…
     pub name: String,
@@ -407,6 +419,7 @@ pub struct Browser {
 
 /// Everything about the device; see the [module docs](self).
 #[derive(Clone, Debug, PartialEq, Default)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct DeviceInfo {
     /// Phone, tablet, desktop, TV, watch or headset.
     pub kind: DeviceKind,

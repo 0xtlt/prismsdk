@@ -109,6 +109,7 @@ type Observer = Rc<dyn Fn(&mut App)>;
 
 /// Light/dark appearance of native chrome (bars, native controls, scrollbars).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum Appearance {
     /// Follow the system setting.
     #[default]
@@ -121,6 +122,7 @@ pub enum Appearance {
 
 /// What the platform tells the app about the user's settings.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct Environment {
     /// System language and region.
     pub locale: crate::i18n::Locale,
@@ -145,6 +147,8 @@ impl Default for Environment {
 
 /// Owns every entity and tracks which ones must be re-rendered.
 pub struct App {
+    #[cfg(all(feature = "ota", not(target_arch = "wasm32")))]
+    pub(crate) update: Option<Box<crate::update::Session>>,
     entities: IdMap<EntityId, Option<Box<dyn Any>>>,
     next_entity: u64,
     dirty: IdSet<EntityId>,
@@ -275,6 +279,8 @@ impl Default for App {
             car: Default::default(),
             animation: None,
             executor: Default::default(),
+            #[cfg(all(feature = "ota", not(target_arch = "wasm32")))]
+            update: None,
             menus: Default::default(),
             background: Default::default(),
             device: Default::default(),

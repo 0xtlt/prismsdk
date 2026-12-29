@@ -138,6 +138,7 @@ bundle_id = "dev.prism.{slug}"
 version = "0.1.0"
 # icon = "icon.png"   # 1024×1024 PNG
 # description = "What the app does"
+# Optional signed app updates: see `prism ota --help`.
 
 # [windows]
 # publisher = "Example Ltd"  # the executable's CompanyName
@@ -172,7 +173,7 @@ version = "0.1.0"
         (
             "mise.toml",
             r#"[tools]
-rust = { version = "1.99", targets = "aarch64-apple-darwin,aarch64-apple-ios,aarch64-apple-ios-sim,aarch64-linux-android" }
+rust = { version = "1.99", targets = "aarch64-apple-darwin,aarch64-apple-ios,aarch64-apple-ios-sim,aarch64-linux-android,wasm32-wasip1" }
 # Android: java = "temurin-21", android-sdk = "23.0", "cargo:cargo-ndk" = "4.1.2" (see Prism's README)
 
 [tasks]

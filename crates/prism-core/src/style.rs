@@ -11,6 +11,7 @@
 /// `light-dark()`, dynamic `UIColor`/`NSColor`, SwiftUI `colorScheme` in
 /// widgets and Live Activities), so it follows the system appearance live.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct Color {
     /// Red, `0.0..=1.0`.
     pub r: f32,
@@ -146,6 +147,7 @@ pub fn rgba(hex: u32, a: f32) -> Color {
 
 /// A length along one axis.
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum Length {
     /// Sized by content and flex rules.
     #[default]
@@ -180,6 +182,7 @@ pub fn relative(f: f32) -> Length {
 
 /// Main axis of a flex container (`flex-direction`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum FlexDirection {
     /// Children side by side (leading to trailing).
     Row,
@@ -213,6 +216,7 @@ impl FlexDirection {
 
 /// Cross-axis alignment (`align-items` / `align-self`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum Align {
     /// Aligned to the leading or top edge.
     Start,
@@ -230,6 +234,7 @@ pub enum Align {
 
 /// Main-axis distribution (`justify-content`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum Justify {
     /// Packed at the start (the default).
     #[default]
@@ -255,6 +260,7 @@ pub enum Justify {
 /// (the system fonts, most web fonts) render it exactly, others use the
 /// nearest face.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum FontWeight {
     /// 400 (the default).
     #[default]
@@ -327,6 +333,7 @@ impl From<u16> for FontWeight {
 /// `Left` and `Right` are the leading and trailing edges: they swap in
 /// right-to-left languages.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum TextAlign {
     /// Leading edge (the default).
     #[default]
@@ -339,6 +346,7 @@ pub enum TextAlign {
 
 /// Per-edge values (padding, margin).
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct Edges {
     /// Top, points.
     pub top: f32,
@@ -376,6 +384,7 @@ impl Edges {
 
 /// How a node is placed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum Position {
     /// In the flex flow of its parent.
     #[default]
@@ -398,6 +407,7 @@ pub enum Position {
 /// (`Auto`: unconstrained). `left` and `right` are the leading and trailing
 /// edges: they swap in right-to-left languages, like margins.
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct Inset {
     /// Distance from the top edge.
     pub top: Length,
@@ -413,6 +423,7 @@ pub struct Inset {
 /// trailing follow the text direction (left and right in left-to-right
 /// languages), like margins. Combine with `|`: `Corners::TOP | Corners::BOTTOM_LEADING`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct Corners(u8);
 
 impl Corners {
@@ -480,6 +491,7 @@ impl std::ops::BitOr for Corners {
 /// font, or one the app bundles in `assets/fonts/` (see the typography
 /// guide).
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum FontFamily {
     /// The platform's UI font (the default).
     #[default]
@@ -550,6 +562,7 @@ impl From<String> for FontFamily {
 /// Case of the rendered text (`text-transform`). The content itself, and
 /// what screen readers read, is unchanged.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum TextTransform {
     /// As written (the default).
     #[default]
@@ -606,6 +619,7 @@ impl TextTransform {
 
 /// How the lines of a wrapping text are broken (CSS `text-wrap`, #95).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum TextWrap {
     /// The platform's usual breaking (the default).
     #[default]
@@ -638,6 +652,7 @@ pub const DEFAULT_FONT_SIZE: f32 = 16.;
 
 /// The complete style of a node.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct Style {
     /// Removed from layout and hidden (`display: none`).
     pub display_none: bool,
@@ -724,6 +739,7 @@ pub struct Style {
 
     /// Changes applied from a window width up (`.md(|s| s.flex_row())`) or
     /// on some platforms (`.on(Platform::Web, |s| …)`).
+    #[cfg_attr(feature = "ota", serde(skip))]
     pub responsive: Responsive,
     /// Platforms where the element exists (`.only(…)`, `.except(…)`).
     pub platforms: Option<crate::platform::Platforms>,
@@ -970,6 +986,9 @@ impl Breakpoint {
 }
 
 type Rule = std::rc::Rc<dyn Fn(Style) -> Style>;
+
+#[cfg(feature = "ota")]
+pub(crate) mod transferred;
 
 /// When a rule applies.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1231,6 +1250,7 @@ impl Styled for Style {
 
 /// How style and layout changes animate.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct Transition {
     /// Seconds.
     pub duration: f32,
@@ -1325,6 +1345,7 @@ impl Transition {
 
 /// The timing curve of a [`Transition`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum Curve {
     /// Slow start and end (the default).
     #[default]
