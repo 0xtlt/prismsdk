@@ -10,6 +10,21 @@ pub(super) struct Scope {
     pub deps: BTreeSet<String>,
 }
 
+// A grouped import can contain both an unavailable CPU intrinsic and an
+// ordinary item that the portable code still needs.
+#[derive(Default)]
+pub(super) struct GuestImport {
+    pub changed: bool,
+    pub retained: Option<UseTree>,
+    pub maybe_unused: bool,
+}
+
+fn cpu(path: &[String]) -> bool {
+    matches!(path, [root, module, arch, ..]
+        if matches!(root.as_str(), "std" | "core") && module == "arch"
+        && matches!(arch.as_str(), "x86" | "x86_64" | "arm" | "aarch64"))
+}
+
 fn aliases(tree: &UseTree, prefix: &mut Vec<String>, map: &mut BTreeMap<String, Vec<String>>) {
     match tree {
         UseTree::Path(p) => {
@@ -69,22 +84,57 @@ impl Scope {
         inner
     }
 
-    pub fn native_use(&self, tree: &UseTree) -> bool {
-        let mut paths = BTreeMap::new();
-        aliases(tree, &mut Vec::new(), &mut paths);
-        !paths.is_empty()
-            && paths
-                .values()
-                .all(|p| p.first().is_some_and(|name| self.deps.contains(name)))
+    fn unavailable(&self, path: &[String]) -> bool {
+        cpu(path) || path.first().is_some_and(|name| self.deps.contains(name))
     }
 
-    pub fn host_import(tree: &UseTree) -> bool {
-        let mut paths = BTreeMap::new();
-        aliases(tree, &mut Vec::new(), &mut paths);
-        paths.values().any(|path| {
-            matches!(path.first().map(String::as_str), Some("std" | "core"))
-                && matches!(path.get(1).map(String::as_str), Some("arch" | "thread"))
-        })
+    pub fn guest_import(&self, tree: &UseTree) -> GuestImport {
+        let mut result = GuestImport::default();
+        let mut tree = tree.clone();
+        if self.filter(&mut tree, &mut Vec::new(), &mut result) {
+            result.retained = Some(tree);
+        }
+        result
+    }
+
+    fn filter(&self, tree: &mut UseTree, path: &mut Vec<String>, result: &mut GuestImport) -> bool {
+        match tree {
+            UseTree::Group(group) => {
+                group.items = std::mem::take(&mut group.items)
+                    .into_iter()
+                    .filter_map(|mut item| self.filter(&mut item, path, result).then_some(item))
+                    .collect();
+                !group.items.is_empty()
+            }
+            UseTree::Path(p) => {
+                path.push(p.ident.to_string());
+                let keep = self.filter(&mut p.tree, path, result);
+                path.pop();
+                keep
+            }
+            leaf => {
+                let mut full = path.clone();
+                let ident = match leaf {
+                    UseTree::Name(n) => Some(&n.ident),
+                    UseTree::Rename(n) => Some(&n.ident),
+                    _ => None,
+                };
+                if let Some(name) = ident.filter(|n| *n != "self") {
+                    full.push(name.to_string());
+                }
+                if let Some(import) = full.first().and_then(|n| self.imports.get(n)) {
+                    full.splice(..1, import.iter().cloned());
+                }
+                if self.unavailable(&full) {
+                    result.changed = true;
+                    return false;
+                }
+                result.maybe_unused |= matches!(&full[..], [root, module, ..]
+                    if matches!(root.as_str(), "std" | "core")
+                    && matches!(module.as_str(), "arch" | "thread"));
+                true
+            }
+        }
     }
 
     pub fn detect(&self, block: &Block) -> Option<String> {
@@ -123,15 +173,8 @@ impl<'ast> Visit<'ast> for Detection {
                 "thread",
                 "spawn" | "scope" | "Builder" | "current" | "available_parallelism",
                 ..
-            ] | [
-                "std" | "core",
-                "arch",
-                "x86" | "x86_64" | "arm" | "aarch64",
-                ..
             ]
-        ) || parts
-            .first()
-            .is_some_and(|name| self.scope.deps.contains(name))
+        ) || self.scope.unavailable(&parts)
         {
             self.trigger = Some(parts.join("::"));
         }

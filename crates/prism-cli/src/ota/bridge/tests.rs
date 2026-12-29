@@ -66,6 +66,29 @@ mod nested {
 }
 
 #[test]
+fn drop_only_unavailable_branches_of_grouped_imports() {
+    let text = r#"
+        use core::{arch::aarch64::uint8x16_t as Bits, mem::size_of};
+        use {cpu as device, std::{time::Duration, thread as pool}};
+        fn width() -> u32 { size_of::<Bits>() as u32 }
+        fn prefix() -> String { device::name() }
+        fn worker() -> u32 { pool::spawn(|| 5).join().unwrap() }
+        fn portable() -> Duration { Duration::from_secs(size_of::<u8>() as u64) }
+    "#;
+    let (host, ids, issues) = generated(text, false);
+    assert!(issues.is_empty());
+    assert_eq!(ids.len(), 3);
+    assert!(host.contains("uint8x16_t as Bits"));
+    let (guest, imports, issues) = generated(text, true);
+    assert!(issues.is_empty());
+    assert_eq!(ids, imports);
+    assert!(!guest.contains("uint8x16_t") && !guest.contains("cpu as device"));
+    assert!(guest.contains("mem :: size_of") && guest.contains("time :: Duration"));
+    assert!(guest.contains("allow(unused_imports)"));
+    assert!(guest.contains("Duration::from_secs(size_of::<u8>() as u64)"));
+}
+
+#[test]
 fn rejects_borrowed_handles_and_does_not_wrap_the_entire_screen() {
     let src = r#"
 struct View { state: Rc<NativeObject> }

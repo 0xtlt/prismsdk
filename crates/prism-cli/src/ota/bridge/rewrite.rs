@@ -78,12 +78,19 @@ impl Source<'_> {
                 Item::Use(u) if self.guest => {
                     // A native crate is absent from Cargo's guest dependency
                     // graph. Imports gated by the application remain gated.
-                    let prefix = if scope.native_use(&u.tree) {
-                        "#[cfg(any())] "
-                    } else if Scope::host_import(&u.tree) {
-                        "#[allow(unused_imports)] "
-                    } else {
-                        continue;
+                    let import = scope.guest_import(&u.tree);
+                    if import.changed
+                        && let Some(tree) = &import.retained
+                    {
+                        self.changes.edits.push(Edit(
+                            u.tree.span().byte_range(),
+                            tree.to_token_stream().to_string(),
+                        ));
+                    }
+                    let prefix = match import.retained {
+                        None if import.changed => "#[cfg(any())] ",
+                        Some(_) if import.maybe_unused => "#[allow(unused_imports)] ",
+                        _ => continue,
                     };
                     let start = if matches!(u.vis, syn::Visibility::Inherited) {
                         u.use_token.span.byte_range().start

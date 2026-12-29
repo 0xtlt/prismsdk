@@ -299,22 +299,35 @@ pub fn prefix() -> &'static str { "installed" }
     fs::write(source.join("lib.rs"), APP).unwrap();
     fs::write(source.join("sign_in/mod.rs"), &form).unwrap();
     fs::write(source.join("sign_in/delimiter.txt"), ":").unwrap();
-    fs::write(
-        source.join("sign_in/device.rs"),
-        r#"
-use platform_impl as sdk;
+    // Keep a portable sibling of a native import in the same use group.
+    // Even an unused import of the host vector type fails to resolve on WASI.
+    let vector = match std::env::consts::ARCH {
+        "x86_64" => "use std::arch::x86_64::__m128i as Bits;",
+        "aarch64" => "use std::arch::aarch64::uint8x16_t as Bits;",
+        _ => "type Bits = [u8; 16];",
+    };
+    let device = r#"
+use {platform_impl as sdk, std::mem::size_of};
 struct Query(String);
 struct Answer { label: String, ready: bool }
 pub(super) fn label(value: &str) -> Result<String, String> {
+    assert_eq!(size_of::<u8>(), 1);
+    assert_eq!(native_width(), 16);
     let answer = native_label(&Query(value.to_owned()))?;
     assert!(answer.ready);
     Ok(answer.label)
+}
+fn native_width() -> u32 {
+    size_of::<Bits>() as u32
 }
 fn native_label(query: &Query) -> Result<Answer, String> {
     let separator = include_str!("delimiter.txt");
     Ok(Answer { label: format!("{}{separator}{}", sdk::prefix(), query.0), ready: true })
 }
-"#,
+"#;
+    fs::write(
+        source.join("sign_in/device.rs"),
+        format!("{vector}\n{device}"),
     )
     .unwrap();
     fs::write(
