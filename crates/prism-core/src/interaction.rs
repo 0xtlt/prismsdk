@@ -283,6 +283,34 @@ impl Style {
         s
     }
 
+    #[cfg(feature = "ota")]
+    pub(crate) fn resolve_width_states(&mut self, original: &Style) {
+        self.resolve_states(original.states.cx.unwrap_or_default());
+    }
+
+    // Platform widgets must still receive the same interaction subscriptions
+    // after a round trip. Only resolved values cross the application boundary.
+    #[cfg(feature = "ota")]
+    pub(crate) fn restore_states(&mut self) {
+        if self.states.resolved.is_empty() {
+            return;
+        }
+        let base = Rc::new(self.without_states());
+        for (interaction, group, style) in &self.states.resolved {
+            let original = base.clone();
+            let refined = style.clone();
+            self.states.rules.push((
+                *interaction,
+                group.clone(),
+                Rc::new(move |mut current| {
+                    current.apply_changes(&original, &refined);
+                    current
+                }),
+            ));
+        }
+        self.states.cx = Some(StyleContext::default());
+    }
+
     /// Resolves the interaction refinements against this (already resolved)
     /// style: each state's own style is computed once, so that styles can be
     /// compared and CSS-based backends can read them.

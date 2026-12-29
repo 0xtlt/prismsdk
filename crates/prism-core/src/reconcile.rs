@@ -171,6 +171,7 @@ pub enum Patch {
         /// The node.
         id: NodeId,
         /// The new style.
+        #[cfg_attr(feature = "ota", serde(with = "crate::style::transferred"))]
         style: Style,
     },
     /// Text content, button label, or text input value.

@@ -987,6 +987,9 @@ impl Breakpoint {
 
 type Rule = std::rc::Rc<dyn Fn(Style) -> Style>;
 
+#[cfg(feature = "ota")]
+pub(crate) mod transferred;
+
 /// When a rule applies.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Condition {
