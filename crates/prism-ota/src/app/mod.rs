@@ -14,7 +14,7 @@ mod host;
 #[cfg(not(target_arch = "wasm32"))]
 mod interpreter;
 #[cfg(not(target_arch = "wasm32"))]
-pub use host::{Config, asset_directory, wrap};
+pub use host::{Config, asset_directory, check_app, wrap};
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use prism_core::update::supports_asset;

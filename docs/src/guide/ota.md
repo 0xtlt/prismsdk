@@ -6,6 +6,13 @@ Rust modules together. Keep the existing Cargo project and
 `Application::run` entry point. The SDK supplies the update protocol.
 Application types need no extra traits or annotations.
 
+To try it before setup, run `prism ota check` in the app directory. This
+optional check compiles the app, includes its assets and runs the first
+render in the interpreter. It also works in CI without a signing key and
+leaves `Prism.toml` untouched. Install the `wasm32-wasip1` Rust target
+once on machines that check or package fixes (`mise install` in new
+projects or `rustup target add wasm32-wasip1`).
+
 ## Enable the project
 
 Run these commands from the app directory. Pick a private key path outside
@@ -32,9 +39,7 @@ and the server-rendered web backend stay on the original code.
 
 For example, a sign-in route might reject the server's successful response.
 Fix the status check in the policy module, change the button's listener
-in the form and edit the next screen. Test the changes as usual. On the
-publisher's machine, install the `wasm32-wasip1` Rust target once
-(`mise install` in new projects or `rustup target add wasm32-wasip1`).
+in the form and edit the next screen. Test the changes as usual.
 
 ```sh
 prism ota build --revision 1 --key ../release.der
@@ -74,6 +79,7 @@ revision. Set `enabled = false` to disable updates in a new build.
 
 A missing data directory or an unreadable journal leaves the native app
 available. Deleting the app's data also resets the local revision history.
+The first render check doesn't exercise later handlers or device services.
 A signed update with a logic error can render successfully. Test the exact
 artifact on an installed build before making it available to users.
 

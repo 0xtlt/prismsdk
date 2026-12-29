@@ -204,6 +204,11 @@ fn same_source_signed_update() {
     let source = app.join("src");
     let main = fs::read(source.join("main.rs")).unwrap();
     let lib = fs::read(source.join("lib.rs")).unwrap();
+    let before = fs::read(app.join("Prism.toml")).unwrap();
+    let checked = cli(&app, &["ota", "check"]);
+    assert!(checked.contains("rendered its first screen"));
+    assert_eq!(fs::read(app.join("Prism.toml")).unwrap(), before);
+    assert!(!dir.path().join("test.der").exists());
     cli(
         &app,
         &[

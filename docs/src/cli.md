@@ -47,6 +47,10 @@ extension, the Android Java host) are embedded in the binary and written under
 
 ## Signed updates
 
+`prism ota check [--flavor <name>] [--code-only]` compiles the app
+and checks its first render without a private key or an `[updates]`
+section. It also runs automatically before signing.
+
 `prism ota init --url <https-url> --key <new-file>` creates an external
 signing key and adds `[updates]` to `Prism.toml`. Ship the enabled native
 build once. Edit ordinary Rust files and run

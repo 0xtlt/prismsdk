@@ -62,32 +62,40 @@ impl Config {
         wasm: &[u8],
         sign: impl FnOnce(&[u8]) -> [u8; 64],
     ) -> Result<Vec<u8>, Error> {
+        check_app(wasm)?;
         let policy = self.policy();
         let packet = policy.package(revision, wasm, sign)?;
-        let (_, wasm) = policy.open(&packet)?;
-        // Smoke-test the actual entry point and the first paint. No network,
-        // device or disk effects of the application are dispatched here.
-        let mut vm = Instance::load(wasm)?;
-        let app = App::new();
-        vm.present(&app, Command::Boot(boot(&app)))?;
-        let first = vm.present(
-            &app,
-            Command::Event {
-                event: Event::Render,
-                environment: None,
-                reply: None,
-            },
-        )?;
-        if !first
-            .frame
-            .patches
-            .iter()
-            .any(|p| matches!(p, Patch::SetRoot { .. }))
-        {
-            return Err(Error::Rejected);
-        }
+        policy.open(&packet)?;
         Ok(packet)
     }
+}
+
+/// Run the publisher's first-paint check without a signing key. The guest's
+/// device, database and network requests are never dispatched here.
+pub fn check_app(wasm: &[u8]) -> Result<(), Error> {
+    if wasm.len() > super::MAX_PAYLOAD {
+        return Err(Error::Package);
+    }
+    let mut vm = Instance::load(wasm)?;
+    let app = App::new();
+    vm.present(&app, Command::Boot(boot(&app)))?;
+    let first = vm.present(
+        &app,
+        Command::Event {
+            event: Event::Render,
+            environment: None,
+            reply: None,
+        },
+    )?;
+    if !first
+        .frame
+        .patches
+        .iter()
+        .any(|p| matches!(p, Patch::SetRoot { .. }))
+    {
+        return Err(Error::Rejected);
+    }
+    Ok(())
 }
 
 // Build tools also call the initializer for metadata. Application::run

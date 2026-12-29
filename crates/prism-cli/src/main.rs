@@ -51,7 +51,7 @@ USAGE:
     prism dev <target> [options]            Run, rebuild and restart on save (keeps the screen)
     prism build <target> [options]          Build release artifacts
     prism publish <target> [options]        Upload a store build (or notarize, macOS --direct)
-    prism ota <init|build>                  Prepare a signed update (see prism ota --help)
+    prism ota <init|check|build>            Prepare a signed update (see prism ota --help)
     prism config [--flavor <name>]          Print the resolved, validated Prism.toml
     prism devices                           List simulators, emulators and devices
 

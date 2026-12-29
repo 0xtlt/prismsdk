@@ -13,6 +13,8 @@ use std::process::Command;
 const HELP: &str = "\
 prism ota init --url <https-url> --key <new-file>
                                          Set up Prism.toml and create an external signing key
+prism ota check [--flavor <name>] [--code-only]
+                                         Test compilation and first render without a key or setup
 prism ota build --revision <n> --key <file> [--flavor <name>] [--code-only]
                                          Build and sign a local package for [updates]
 --code-only keeps the installed images and fonts from the assets folder.
@@ -31,9 +33,10 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let mut flavor = None;
     let mut revision = None;
     let mut code_only = false;
+    let compiling = matches!(action.as_str(), "build" | "check");
     let mut options = args[1..].iter();
     while let Some(flag) = options.next() {
-        if flag == "--code-only" && action == "build" && !code_only {
+        if flag == "--code-only" && compiling && !code_only {
             code_only = true;
             continue;
         }
@@ -42,7 +45,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
             return Err(HELP.into());
         }
         match flag.as_str() {
-            "--key" if key.is_none() => key = Some(Path::new(value)),
+            "--key" if action != "check" && key.is_none() => key = Some(Path::new(value)),
             "--url" if action == "init" && url.is_none() => url = Some(value.clone()),
             "--revision" if action == "build" && revision.is_none() => {
                 revision = Some(
@@ -51,17 +54,28 @@ pub fn run(args: &[String]) -> Result<(), String> {
                         .map_err(|_| "expected a positive revision")?,
                 );
             }
-            "--flavor" if action == "build" && flavor.is_none() => flavor = Some(value.as_str()),
+            "--flavor" if compiling && flavor.is_none() => flavor = Some(value.as_str()),
             _ => return Err(format!("unknown or repeated option {flag:?}\n{HELP}")),
         }
     }
-    let key = key.ok_or(HELP)?;
     match action.as_str() {
         "init" => {
+            let key = key.ok_or(HELP)?;
             let project = Project::find_with_flavor(None, FlavorMode::Normal)?;
             init(&project, key, url.ok_or(HELP)?)?;
         }
+        "check" => {
+            let project = Project::find_with_flavor(flavor, FlavorMode::Normal)?;
+            let wasm = portable_app(&project, &super::feature(&project)?, code_only)?;
+            prism_ota::app::check_app(&wasm)
+                .map_err(|e| format!("cannot start the portable application: {e}"))?;
+            println!(
+                "Portable app built and rendered its first screen ({} bytes). No package signed.",
+                wasm.len()
+            );
+        }
         "build" => {
+            let key = key.ok_or(HELP)?;
             let revision = revision.ok_or(HELP)?;
             let project = Project::find_with_flavor(flavor, FlavorMode::Normal)?;
             println!("{}", package(&project, key, revision, code_only)?.display());
@@ -148,23 +162,29 @@ pub(super) fn package(
     if key.public_key().as_ref() != plan.config.public_key {
         return Err("signing key does not match [updates] public_key".into());
     }
-    let out = p.platform_out_dir("ota").join(&p.package);
-    fs::create_dir_all(&out).map_err(|e| e.to_string())?;
-    let mut wasm = compile(p, &plan.feature, &out.join("cargo"))?;
-    if !code_only {
-        super::assets::append(&p.root, &mut wasm)?;
-    }
+    let wasm = portable_app(p, &plan.feature, code_only)?;
     let packet = plan
         .config
         .package(revision, &wasm, |m| {
             key.sign(m).as_ref().try_into().unwrap()
         })
         .map_err(|e| format!("cannot package the application: {e}"))?;
+    let out = p.platform_out_dir("ota").join(&p.package);
     let path = out.join(format!("{}-{revision}.prism", p.package));
     let mut file = tempfile::NamedTempFile::new_in(&out).map_err(|e| e.to_string())?;
     file.write_all(&packet).map_err(|e| e.to_string())?;
     file.persist(&path).map_err(|e| e.to_string())?;
     Ok(path)
+}
+
+fn portable_app(p: &Project, feature: &str, code_only: bool) -> Result<Vec<u8>, String> {
+    let out = p.platform_out_dir("ota").join(&p.package);
+    fs::create_dir_all(&out).map_err(|e| e.to_string())?;
+    let mut wasm = compile(p, feature, &out.join("cargo"))?;
+    if !code_only {
+        super::assets::append(&p.root, &mut wasm)?;
+    }
+    Ok(wasm)
 }
 
 // Use Cargo's real target, including path dependencies, modules, generated

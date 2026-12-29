@@ -258,6 +258,17 @@ mod tests {
     }
 
     #[test]
+    fn a_module_without_an_app_is_rejected_before_using_the_signing_key() {
+        let (config, _) = publisher();
+        let module = wat::parse_str("(module)").unwrap();
+        let failure = super::super::check_app(&module).unwrap_err();
+        assert_eq!(
+            config.package(1, &module, |_| panic!("unexpected signing request")),
+            Err(failure)
+        );
+    }
+
+    #[test]
     fn only_a_confirmed_launch_can_be_a_fallback() {
         let dir = tempfile::tempdir().unwrap();
         let (config, key) = publisher();
