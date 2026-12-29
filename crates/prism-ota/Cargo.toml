@@ -1,0 +1,34 @@
+[package]
+name = "prismsdk-ota"
+description = "Experimental signed updates for the Rust logic of a Prism screen."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+documentation = "https://docs.rs/prismsdk-ota"
+readme = "README.md"
+
+[lib]
+name = "prism_ota"
+
+[dependencies]
+serde = "1"
+serde_json.workspace = true
+
+# The update itself needs only the message codec.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+ring = "0.17"
+prism-core.workspace = true
+prism-http.workspace = true
+wasmi = { version = "2.0.6", default-features = false, features = ["std", "stable", "validate", "auto-dispatch"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+prism-testing = { package = "prismsdk-testing", path = "../prism-testing" }
+wat = "=1.245.1"
+
+[[example]]
+name = "counter_update"
+crate-type = ["cdylib"]

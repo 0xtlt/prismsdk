@@ -19,6 +19,7 @@
 //! | `native` (default) | the native backend for the compilation target |
 //! | `web` | the web backend (`prism::web`): a server, or a router inside Axum |
 //! | `db` | SQL with sqlx (`prism::db`) |
+//! | `ota` | Experimental signed updates for screen logic (`prism::ota`) |
 //!
 //! Backends are separate crates behind the [`Backend`] patch protocol; adding
 //! a platform means adding a crate that implements
@@ -62,6 +63,9 @@ pub use prism_http as http;
 /// OAuth 2 / OpenID Connect sign-in with PKCE, in the system's sign-in
 /// browser: `OAuth::google(id).sign_in(&cx).await`.
 pub use prism_http::oauth;
+/// Signed updates for selected screen logic (experimental, `ota` feature).
+#[cfg(feature = "ota")]
+pub use prism_ota as ota;
 /// The web backend as a library (`web` feature): mount the app in Axum or
 /// any server, export hashed static files for a CDN. See [`Application::web_app`].
 #[cfg(feature = "web")]

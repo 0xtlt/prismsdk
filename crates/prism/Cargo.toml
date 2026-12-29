@@ -25,6 +25,8 @@ native = ["dep:prism-macos", "dep:prism-ios", "dep:prism-watchos", "dep:prism-li
 web = ["dep:prism-web"]
 # SQL (sqlx + SQLite): on the device natively, on the server for the web.
 db = ["dep:prism-db"]
+# Signed, interpreted updates to selected screen logic. Experimental.
+ota = ["dep:prism-ota"]
 # Apple platforms (#314): Sign in with Apple, web sign-in (OAuth) and passkeys
 # link AuthenticationServices, the photo picker links PhotosUI. Each one costs
 # ~1 s of dyld work at every launch in the simulator, so apps ask for them.
@@ -57,6 +59,7 @@ web-view = ["prism-linux?/web-view"]
 prism-core.workspace = true
 prism-ui.workspace = true
 prism-http.workspace = true
+prism-ota = { workspace = true, optional = true }
 # `PRISM_DESCRIBE=all` (bundlers): already in every build through prism-core.
 serde_json.workspace = true
 prism-web = { workspace = true, optional = true }
@@ -83,5 +86,5 @@ prism-windows = { workspace = true, optional = true }
 [package.metadata.docs.rs]
 # The web backend and SQL too. The native backend on docs.rs' Linux builder
 # is GTK 4 (installed there).
-features = ["web", "db"]
+features = ["web", "db", "ota"]
 rustdoc-args = ["--cfg", "docsrs"]

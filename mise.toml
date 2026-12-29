@@ -43,6 +43,15 @@ run = [
 description = "Run the unit tests"
 run = "cargo test --workspace"
 
+[tasks.test-ota]
+description = "Build a Rust screen update and exercise a signed handoff over loopback"
+run = """
+set -eu
+cargo build --locked --release -p prismsdk-ota --target wasm32-unknown-unknown --example counter_update
+export PRISM_TEST_OTA_WASM="$(cd "${CARGO_TARGET_DIR:-target}" && pwd)/wasm32-unknown-unknown/release/examples/counter_update.wasm"
+cargo test --locked -p prismsdk-ota --all-targets -- --include-ignored --test-threads=1
+"""
+
 [tasks.build]
 description = "Build every crate and the example"
 run = "cargo build --workspace --locked"

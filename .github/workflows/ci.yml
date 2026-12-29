@@ -48,6 +48,8 @@ jobs:
         env:
           # The signing tests fail instead of skipping without the tools.
           PRISM_REQUIRE_SIGNING_TOOLS: "1"
+      - name: Signed Rust OTA handoff
+        run: mise run test-ota
       - name: A project from `prism new` builds (native and web)
         run: cargo test -p prismsdk-cli -- --ignored generated_project
       - name: Clippy (macOS)

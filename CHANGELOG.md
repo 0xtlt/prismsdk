@@ -7,6 +7,12 @@ bumps the minor version). Every crate of the workspace shares one version.
 
 ## Unreleased
 
+### Added
+
+- Experimental `ota` feature for signed updates to selected Rust screen
+  handlers. The app keeps native rendering and state, can run updated logic
+  on Prism's background pool, and falls back on a failed update.
+
 ## 0.7.5 (2026-12-16)
 
 Apps can now override `bundle_id` per platform in `Prism.toml` (including
