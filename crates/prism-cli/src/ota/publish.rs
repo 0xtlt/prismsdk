@@ -102,10 +102,18 @@ pub(super) fn init(p: &Project, key: &Path, url: String) -> Result<(), String> {
         .parent()
         .filter(|d| !d.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
+    // Windows canonical paths use a verbatim prefix, while Cargo metadata
+    // normally reports a drive path. Resolve both sides, including aliases.
+    let workspace = p.workspace_root.canonicalize().map_err(|e| {
+        format!(
+            "cannot resolve workspace {}: {e}",
+            p.workspace_root.display()
+        )
+    })?;
     if parent
         .canonicalize()
         .map_err(|e| format!("{}: {e}", parent.display()))?
-        .starts_with(&p.workspace_root)
+        .starts_with(workspace)
     {
         return Err("choose a new key file outside the Cargo workspace".into());
     }

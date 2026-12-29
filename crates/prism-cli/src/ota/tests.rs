@@ -133,6 +133,14 @@ fn init_preserves_existing_files_and_keeps_the_private_key_outside_the_app() {
     assert!(!app.join("src/logic.rs").exists());
     let source = fs::read(app.join("src/lib.rs")).unwrap();
     assert!(publish::init(&p, &app.join("key.der"), url.clone()).is_err());
+    assert!(publish::init(&p, &app.join("src/secret.der"), url.clone()).is_err());
+    assert!(!app.join("src/secret.der").exists());
+    #[cfg(unix)]
+    {
+        let alias = temp.path().join("alias");
+        std::os::unix::fs::symlink(&app, &alias).unwrap();
+        assert!(publish::init(&p, &alias.join("key.der"), url.clone()).is_err());
+    }
     assert!(publish::init(&p, &key, "http://example.org".into()).is_err());
     assert!(!key.exists() && !app.join("key.der").exists());
     assert_eq!(fs::read_to_string(&manifest).unwrap(), before);
