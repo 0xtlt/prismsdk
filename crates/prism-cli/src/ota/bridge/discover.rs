@@ -153,6 +153,24 @@ struct Detection {
 }
 
 impl<'ast> Visit<'ast> for Detection {
+    fn visit_stmt(&mut self, stmt: &'ast syn::Stmt) {
+        // Respect explicit portable branches inside a method as well as
+        // separate cfg-gated definitions of the same method.
+        use syn::{Expr, Stmt};
+        let attrs = match stmt {
+            Stmt::Local(local) => &local.attrs,
+            Stmt::Macro(mac) => &mac.attrs,
+            Stmt::Expr(Expr::Block(expr), _) => &expr.attrs,
+            Stmt::Expr(Expr::Call(expr), _) => &expr.attrs,
+            Stmt::Expr(Expr::MethodCall(expr), _) => &expr.attrs,
+            Stmt::Expr(Expr::Return(expr), _) => &expr.attrs,
+            _ => return syn::visit::visit_stmt(self, stmt),
+        };
+        if !attrs.iter().any(super::rewrite::native_only) {
+            syn::visit::visit_stmt(self, stmt);
+        }
+    }
+
     fn visit_item(&mut self, item: &'ast Item) {
         // A nested item has its own signature and is not the enclosing call.
         if let Item::Use(u) = item {

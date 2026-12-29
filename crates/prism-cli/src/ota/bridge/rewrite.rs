@@ -5,7 +5,7 @@ use proc_macro2::{Ident, Span, TokenStream};
 use quote::{ToTokens, quote};
 use ring::digest::{self, SHA256};
 use std::ops::Range;
-use syn::{Attribute, Block, ImplItem, Item, ItemStruct, Signature, Type, spanned::Spanned};
+use syn::{Attribute, Block, ImplItem, Item, ItemImpl, Signature, Type, spanned::Spanned};
 
 struct Edit(Range<usize>, String);
 
@@ -43,7 +43,7 @@ struct Function<'a> {
     sig: &'a Signature,
     body: &'a Block,
     attrs: &'a [Attribute],
-    container: Option<(&'a Ident, Option<&'a ItemStruct>, &'a [Attribute])>,
+    container: Option<&'a ItemImpl>,
     after: Span,
 }
 
@@ -51,7 +51,7 @@ fn cfg(attrs: &[Attribute]) -> impl Iterator<Item = &Attribute> {
     attrs.iter().filter(|a| a.path().is_ident("cfg"))
 }
 
-fn native_only(attr: &Attribute) -> bool {
+pub(super) fn native_only(attr: &Attribute) -> bool {
     matches!(
         attr.meta
             .to_token_stream()
@@ -99,7 +99,7 @@ impl Source<'_> {
                     };
                     self.changes.edits.push(Edit(start..start, prefix.into()));
                 }
-                Item::Fn(f) if f.sig.ident != "main" => {
+                Item::Fn(f) if !f.attrs.iter().any(|a| a.path().is_ident("test")) => {
                     // Preserve explicit, mutually exclusive implementations.
                     // Removing one cfg here could shadow a real WASI fallback.
                     if cfg(&f.attrs).next().is_some() && items.iter().any(|item| {
@@ -120,17 +120,7 @@ impl Source<'_> {
                         },
                     );
                 }
-                Item::Impl(i) if i.trait_.is_none() && i.generics.params.is_empty() => {
-                    let Type::Path(path) = &*i.self_ty else {
-                        continue;
-                    };
-                    let Some(owner) = path.path.get_ident() else {
-                        continue;
-                    };
-                    let record = items.iter().find_map(|r| match r {
-                        Item::Struct(s) if s.ident == *owner => Some(s),
-                        _ => None,
-                    });
+                Item::Impl(i) => {
                     for member in &i.items {
                         if let ImplItem::Fn(f) = member {
                             if cfg(&f.attrs).next().is_some() && i.items.iter().any(|item| {
@@ -146,7 +136,7 @@ impl Source<'_> {
                                     sig: &f.sig,
                                     attrs: &f.attrs,
                                     body: &f.block,
-                                    container: Some((owner, record, &i.attrs)),
+                                    container: Some(i),
                                     after: i.brace_token.span.close(),
                                 },
                             );
@@ -162,16 +152,38 @@ impl Source<'_> {
         let Some(reason) = scope.detect(f.body) else {
             return;
         };
-        let (owner, record, outer) = f
+        let owner = f.container.and_then(|i| match &*i.self_ty {
+            Type::Path(path) if i.generics.params.is_empty() => path.path.get_ident(),
+            _ => None,
+        });
+        let record = owner.and_then(|owner| {
+            items.iter().find_map(|item| match item {
+                Item::Struct(s) if s.ident == *owner => Some(s),
+                _ => None,
+            })
+        });
+        let interface = f
             .container
-            .map_or((None, None, &[][..]), |(o, r, a)| (Some(o), r, a));
+            .and_then(|i| i.trait_.as_ref().map(|(_, path, _)| path));
         let name = &f.sig.ident;
-        let label = match owner {
-            Some(owner) => format!("{owner}::{name}"),
-            None => name.to_string(),
+        let label = match (owner, interface.and_then(|path| path.segments.last())) {
+            (Some(owner), Some(t)) => format!("{owner}::{}::{name}", t.ident),
+            (Some(owner), _) => format!("{owner}::{name}"),
+            _ => name.to_string(),
         }
         .replace("r#", "");
-        let wire = match Wire::new(f.sig, owner, record, items) {
+        let binding = if f.container.is_some() && owner.is_none() {
+            Err("requires a concrete implementation in the same module")
+        } else if name == "drop"
+            && interface.is_some_and(|p| p.segments.last().is_some_and(|s| s.ident == "Drop"))
+        {
+            Err("a destructor cannot be called explicitly")
+        } else if owner.is_none() && name == "main" {
+            Err("the application entry point must run on the portable target")
+        } else {
+            Wire::new(f.sig, owner, record, interface, items)
+        };
+        let wire = match binding {
             Ok(wire) => wire,
             Err(error) => {
                 let message = format!(
@@ -194,7 +206,7 @@ impl Source<'_> {
             .filter(|_| sig.receiver().is_some())
             .map(|r| &r.fields);
         let fields = &wire.shapes;
-        let tokens = quote!(#reason #shape #fields #sig #body);
+        let tokens = quote!(#interface #reason #shape #fields #sig #body);
         let digest = fingerprint(self.relative, module, &label, tokens);
         let id = format!("{label}/{digest}");
         self.changes.methods.push(id.clone());
@@ -210,7 +222,11 @@ impl Source<'_> {
                 wire.guest(sdk, &id).to_string(),
             ));
         } else {
-            let guards = cfg(outer).chain(cfg(f.attrs));
+            let guards = f
+                .container
+                .into_iter()
+                .flat_map(|i| cfg(&i.attrs))
+                .chain(cfg(f.attrs));
             let registration = wire.host(sdk, &id);
             let at = f.after.byte_range().end;
             let block = quote!(#(#guards)* #registration);

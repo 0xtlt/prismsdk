@@ -66,6 +66,42 @@ mod nested {
 }
 
 #[test]
+fn qualify_trait_methods_and_report_unsupported_receivers_before_a_tap() {
+    let text = r#"
+        struct Form(u32);
+        trait Login { fn submit(&mut self, n: u32) -> u32; }
+        impl Form { fn submit(&mut self, _n: u32) -> u32 { 0 } }
+        impl Login for Form {
+            fn submit(&mut self, n: u32) -> u32 {
+                self.0 += std::thread::spawn(move || n).join().unwrap();
+                self.0
+            }
+        }
+        impl<T> Login for Table<T> {
+            fn submit(&mut self, n: u32) -> u32 {
+                std::thread::spawn(move || n).join().unwrap()
+            }
+        }
+        #[test]
+        fn helper() { std::thread::spawn(|| ()).join().unwrap(); }
+    "#;
+    let (host, ids, issues) = generated(text, false);
+    assert_eq!(ids.len(), 1);
+    assert!(ids[0].starts_with("Form::Login::submit/"));
+    assert!(host.contains("< Form as Login > :: submit"));
+    assert!(host.contains("& mut __prism_self"));
+    assert!(!host.contains("compile_error"));
+    let (guest, imports, problems) = generated(text, true);
+    assert_eq!(imports, ids);
+    assert_eq!(issues, problems);
+    assert_eq!(issues.len(), 1);
+    assert!(issues[0].contains("concrete implementation"));
+    assert_eq!(guest.matches("compile_error !").count(), 1);
+    assert!(guest.contains("fn submit(&mut self, _n: u32) -> u32 { 0 }"));
+    assert_ne!(ids, generated(&text.replace("Login", "SignIn"), true).1);
+}
+
+#[test]
 fn drop_only_unavailable_branches_of_grouped_imports() {
     let text = r#"
         use core::{arch::aarch64::uint8x16_t as Bits, mem::size_of};
@@ -148,6 +184,12 @@ fn respect_an_explicit_portable_implementation() {
         fn computed() -> u32 { std::thread::spawn(|| 5).join().unwrap() }
         #[cfg(target_arch = "wasm32")]
         fn computed() -> u32 { 5 }
+        fn local() -> u32 {
+            #[cfg(not(target_arch = "wasm32"))]
+            { return std::thread::spawn(|| 5).join().unwrap(); }
+            #[cfg(target_arch = "wasm32")]
+            { 5 }
+        }
     "#;
     for guest in [false, true] {
         let (output, ids, issues) = generated(source, guest);

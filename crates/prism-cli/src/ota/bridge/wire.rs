@@ -117,6 +117,7 @@ impl Wire {
         sig: &Signature,
         owner: Option<&Ident>,
         record: Option<&ItemStruct>,
+        interface: Option<&syn::Path>,
         items: &[syn::Item],
     ) -> Result<Self, &'static str> {
         if sig.asyncness.is_some()
@@ -155,10 +156,12 @@ impl Wire {
             pack,
             unpack,
             shapes,
-            target: if let Some(owner) = owner {
-                quote!(#owner::#name)
-            } else {
-                quote!(#name)
+            // Qualify trait calls even when the owner has a different
+            // inherent method with the same name.
+            target: match (owner, interface) {
+                (Some(owner), Some(path)) => quote!(<#owner as #path>::#name),
+                (Some(owner), None) => quote!(#owner::#name),
+                _ => quote!(#name),
             },
         };
         for param in &sig.inputs {
@@ -171,7 +174,11 @@ impl Wire {
                         record.ok_or("could not resolve receiver fields")?,
                         r.reference.is_some() && r.mutability.is_some(),
                     )?;
-                    wire.target = quote!(__prism_self.#name);
+                    let borrow = r.reference.as_ref().map(|_| {
+                        let mutability = r.mutability;
+                        quote!(&#mutability)
+                    });
+                    wire.call.push(quote!(#borrow __prism_self));
                 }
                 FnArg::Typed(p) => {
                     let Pat::Ident(pattern) = &*p.pat else {

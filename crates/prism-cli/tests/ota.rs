@@ -310,9 +310,22 @@ pub fn prefix() -> &'static str { "installed" }
 use {platform_impl as sdk, std::mem::size_of};
 struct Query(String);
 struct Answer { label: String, ready: bool }
+trait Login { fn submit(&mut self, step: u32) -> u32; }
+struct Attempt(u32);
+impl Attempt { fn submit(&mut self, _: u32) -> u32 { 0 } }
+impl Login for Attempt {
+    fn submit(&mut self, step: u32) -> u32 {
+        self.0 += std::thread::spawn(move || step).join().unwrap();
+        self.0
+    }
+}
 pub(super) fn label(value: &str) -> Result<String, String> {
     assert_eq!(size_of::<u8>(), 1);
     assert_eq!(native_width(), 16);
+    let mut attempt = Attempt(40);
+    assert_eq!(attempt.submit(2), 0);
+    assert_eq!(Login::submit(&mut attempt, 2), 42);
+    assert_eq!(attempt.0, 42);
     let answer = native_label(&Query(value.to_owned()))?;
     assert!(answer.ready);
     Ok(answer.label)

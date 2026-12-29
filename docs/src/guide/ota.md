@@ -95,11 +95,16 @@ There is no new file to maintain or attribute to put on a method.
   dependencies declared for recognized native Cargo targets, including
   `cfg(not(target_arch = "wasm32"))`. A dependency declared unconditionally
   must still compile for WASI. Detection uses Rust syntax and common import
-  aliases. Macro-generated items, trait methods, arbitrary FFI and all
-  indirect calls cannot be inferred reliably.
-- The boundary supports ordinary synchronous functions and inherent methods
-  with concrete value types. Examples include numbers, strings, borrowed
-  text and slices, vectors, options, results and plain receiver fields.
+  aliases. Macro-generated items, arbitrary FFI and indirect calls cannot
+  always be inferred.
+- The boundary supports ordinary synchronous functions, inherent methods
+  and methods in concrete trait implementations. A call to
+  `Login::submit(&mut form, step)` still uses the installed trait method
+  even if `Form` has an inherent method named `submit` too. A detected
+  native operation in a generic implementation stops the portable build
+  with a diagnostic. Transferable values include numbers, strings,
+  borrowed text and slices, vectors, options, results and plain
+  receiver fields.
   Simple structs declared in the same module can be arguments, receivers
   and results, including `Result<Profile, String>`. The CLI transfers their
   fields without adding traits to application types. Native handles,
@@ -207,9 +212,9 @@ in the regular store release.
 
 In the Prism workspace, `mise run test-ota` automates a multi-file login
 repair against an installed executable and a loopback server. It covers
-a private method that launches a thread, a target-specific dependency,
-an image added after installation, signatures, incompatible methods and
-schemas, stale revisions and recovery.
+private and trait methods that launch threads, a target-specific dependency,
+a native CPU vector type, an image added after installation, signatures,
+incompatible methods and schemas, stale revisions and recovery.
 
 For isolated computations with an explicit input and output contract,
 see the separate [custom handler API](ota-handlers.md). Project-level
