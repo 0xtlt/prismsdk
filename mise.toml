@@ -52,6 +52,7 @@ export PRISM_TEST_OTA_WASM="$(cd "${CARGO_TARGET_DIR:-target}" && pwd)/wasm32-un
 cargo test --locked -p prismsdk-core --features ota --lib -- update:: style::transferred::
 cargo test --locked -p prismsdk-db --features ota --lib update::
 cargo test --locked -p prismsdk-ota --features db --all-targets -- --include-ignored --test-threads=1
+cargo test --locked -p prismsdk-cli --bin prism -- ota::
 cargo test --locked -p prismsdk-cli --test ota -- --ignored
 """
 

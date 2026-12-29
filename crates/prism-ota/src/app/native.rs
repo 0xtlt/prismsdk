@@ -65,22 +65,12 @@ pub fn decode<T: DeserializeOwned>(bytes: &[u8]) -> Option<T> {
 
 #[cfg(target_os = "wasi")]
 pub fn call<T: DeserializeOwned>(
-    method: unsafe extern "C" fn(*const u8, u32, *mut u8, u32) -> u32,
     input: &impl Serialize,
+    method: impl FnOnce(&[u8], &mut [u8]) -> u32,
 ) -> T {
     let request = encode(input).expect("native request exceeds its budget");
     let mut output = vec![0; MAX_BYTES];
-    // SAFETY: the generated import copies from and to these bounded slices
-    // synchronously and never retains guest pointers across a call.
-    #[allow(unsafe_code)]
-    let len = unsafe {
-        method(
-            request.as_ptr(),
-            request.len() as u32,
-            output.as_mut_ptr(),
-            MAX_BYTES as u32,
-        )
-    };
+    let len = method(&request, &mut output);
     output
         .get(..len as usize)
         .and_then(decode)
@@ -100,7 +90,19 @@ macro_rules! __prism_native_call {
             #[link_name = $id]
             fn __prism_call(src: *const u8, len: u32, dst: *mut u8, cap: u32) -> u32;
         }
-        $crate::app::native::call(__prism_call, &$request)
+        $crate::app::native::call(&$request, |request, output| {
+            // SAFETY: the installed SDK copies the bytes synchronously and
+            // never stores guest pointers. Both slices have bounded lengths.
+            #[allow(unsafe_code)]
+            unsafe {
+                __prism_call(
+                    request.as_ptr(),
+                    request.len() as u32,
+                    output.as_mut_ptr(),
+                    output.len() as u32,
+                )
+            }
+        })
     }};
 }
 

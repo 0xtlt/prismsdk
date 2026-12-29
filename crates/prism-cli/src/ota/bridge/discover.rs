@@ -78,6 +78,15 @@ impl Scope {
                 .all(|p| p.first().is_some_and(|name| self.deps.contains(name)))
     }
 
+    pub fn host_import(tree: &UseTree) -> bool {
+        let mut paths = BTreeMap::new();
+        aliases(tree, &mut Vec::new(), &mut paths);
+        paths.values().any(|path| {
+            matches!(path.first().map(String::as_str), Some("std" | "core"))
+                && matches!(path.get(1).map(String::as_str), Some("arch" | "thread"))
+        })
+    }
+
     pub fn detect(&self, block: &Block) -> Option<String> {
         let mut detector = Detection {
             scope: self.clone(),

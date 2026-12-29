@@ -338,11 +338,7 @@ fn run(args: &[String]) -> Result<(), String> {
                 "run" => run_target(&project, target, &opts),
                 "dev" => watch::dev(&project, target, &opts),
                 _ => build_target(&project, target, &opts),
-            }?;
-            if target != Target::Web && cmd != "dev" {
-                ota::built(&project)?;
             }
-            Ok(())
         }
         "devices" => devices(),
         "help" | "--help" | "-h" => {
@@ -411,12 +407,19 @@ fn announce_build(
 fn run_target(p: &Project, target: Target, o: &Options) -> Result<(), String> {
     match target {
         Target::Ios | Target::Tvos | Target::Watchos | Target::Visionos | Target::Android => {
-            apple_script(p, target, o, false)
+            apple_script(p, target, o, false)?;
+            ota::built(p, false)
         }
-        Target::Macos if o.bundle => apple_script(p, Target::Macos, o, false),
+        Target::Macos if o.bundle => {
+            apple_script(p, Target::Macos, o, false)?;
+            ota::built(p, false)
+        }
         _ => {
             // Linux (on Linux) runs like macOS: the native binary.
             build(p, target, o)?;
+            if target != Target::Web {
+                ota::built(p, false)?;
+            }
             let status = spawn(p, target, o, &[])?
                 .wait()
                 .map_err(|e| e.to_string())?;
@@ -488,7 +491,11 @@ fn build_target(p: &Project, target: Target, o: &Options) -> Result<(), String> 
         | Target::Watchos
         | Target::Visionos
         | Target::Android => apple_script(p, target, o, true),
+    }?;
+    if target != Target::Web {
+        ota::built(p, true)?;
     }
+    Ok(())
 }
 
 /// `cargo build` for the web server or the native binary (macOS, Linux,

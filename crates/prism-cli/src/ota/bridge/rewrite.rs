@@ -75,20 +75,31 @@ impl Source<'_> {
                     let child = format!("{module}{}::", m.ident);
                     self.visit(&m.content.as_ref().unwrap().1, &scope, &child);
                 }
-                Item::Use(u) if self.guest && scope.native_use(&u.tree) => {
+                Item::Use(u) if self.guest => {
                     // A native crate is absent from Cargo's guest dependency
                     // graph. Imports gated by the application remain gated.
-                    let start = u.vis.span().byte_range().start;
+                    let prefix = if scope.native_use(&u.tree) {
+                        "#[cfg(any())] "
+                    } else if Scope::host_import(&u.tree) {
+                        "#[allow(unused_imports)] "
+                    } else {
+                        continue;
+                    };
                     let start = if matches!(u.vis, syn::Visibility::Inherited) {
                         u.use_token.span.byte_range().start
                     } else {
-                        start
+                        u.vis.span().byte_range().start
                     };
-                    self.changes
-                        .edits
-                        .push(Edit(start..start, "#[cfg(any())] ".into()));
+                    self.changes.edits.push(Edit(start..start, prefix.into()));
                 }
                 Item::Fn(f) if f.sig.ident != "main" => {
+                    // Preserve explicit, mutually exclusive implementations.
+                    // Removing one cfg here could shadow a real WASI fallback.
+                    if cfg(&f.attrs).next().is_some() && items.iter().any(|item| {
+                        matches!(item, Item::Fn(other) if other.sig.ident == f.sig.ident && !std::ptr::eq(f, other))
+                    }) {
+                        continue;
+                    }
                     self.function(
                         &scope,
                         module,
@@ -114,6 +125,11 @@ impl Source<'_> {
                     });
                     for member in &i.items {
                         if let ImplItem::Fn(f) = member {
+                            if cfg(&f.attrs).next().is_some() && i.items.iter().any(|item| {
+                                matches!(item, ImplItem::Fn(other) if other.sig.ident == f.sig.ident && !std::ptr::eq(f, other))
+                            }) {
+                                continue;
+                            }
                             self.function(
                                 &scope,
                                 module,
@@ -150,7 +166,7 @@ impl Source<'_> {
             Ok(wire) => wire,
             Err(error) => {
                 let message = format!(
-                    "{}: {label} uses {reason}, but its {error}. Keep the native operation in a synchronous function using transferable values.",
+                    "{}: cannot delegate {label} ({reason}): {error}. Keep the native operation in a synchronous function using transferable values.",
                     self.relative
                 );
                 self.changes.issues.push(message.clone());
@@ -168,7 +184,7 @@ impl Source<'_> {
         let shape = record
             .filter(|_| sig.receiver().is_some())
             .map(|r| &r.fields);
-        let tokens = quote!(#shape #sig #body);
+        let tokens = quote!(#reason #shape #sig #body);
         let digest = fingerprint(self.relative, module, &label, tokens);
         let id = format!("{label}/{digest}");
         self.changes.methods.push(id.clone());

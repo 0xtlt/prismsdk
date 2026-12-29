@@ -96,6 +96,21 @@ fn compile_time_resources_stay_relative_to_the_original_file() {
 }
 
 #[test]
+fn respect_an_explicit_portable_implementation() {
+    let source = r#"
+        #[cfg(not(target_arch = "wasm32"))]
+        fn computed() -> u32 { std::thread::spawn(|| 5).join().unwrap() }
+        #[cfg(target_arch = "wasm32")]
+        fn computed() -> u32 { 5 }
+    "#;
+    for guest in [false, true] {
+        let (output, ids, issues) = generated(source, guest);
+        assert_eq!(output, source);
+        assert!(ids.is_empty() && issues.is_empty());
+    }
+}
+
+#[test]
 fn target_dependencies_are_native_only_if_they_are_absent_on_wasi() {
     let manifest = toml::from_str::<toml::Value>(
         r#"
@@ -138,7 +153,7 @@ fn native_record_is_checked_for_required_imports_only() {
     )
     .unwrap();
     let plan = Plan::load(&p).unwrap().unwrap();
-    built(&p).unwrap();
+    built(&p, true).unwrap();
     let src = Overlay::prepare(&p, true).unwrap();
     let methods: Vec<_> = src.methods.iter().cloned().collect();
     assert_eq!(methods.len(), 2);
@@ -150,5 +165,19 @@ fn native_record_is_checked_for_required_imports_only() {
             .unwrap()
             .contains("__prism_native_call")
     );
-    assert_eq!(fs::read_to_string(file).unwrap(), original);
+    assert_eq!(fs::read_to_string(&file).unwrap(), original);
+    fs::write(&file, original.replace("|| 5", "|| 9")).unwrap();
+    built(&p, false).unwrap();
+    let changed = Overlay::prepare(&p, true).unwrap();
+    let modified: Vec<_> = changed.methods.into_iter().collect();
+    assert!(verify(&p, &plan, &modified).is_err());
+    verify(&p, &plan, &methods).unwrap();
+    fs::remove_file(root.join("src/nested.rs")).unwrap();
+    let next = Overlay::prepare(&p, true)
+        .unwrap()
+        .emit(&p, true)
+        .unwrap()
+        .unwrap();
+    assert_ne!(base, next);
+    assert!(!next.join("src/nested.rs").exists());
 }

@@ -9,6 +9,7 @@ use std::process::Command;
 use std::time::Duration;
 
 const APP: &str = r#"
+#![deny(unused_imports)]
 use prism::prelude::*;
 mod account;
 mod sign_in;
@@ -33,6 +34,7 @@ use prism::prelude::*;
 use prism::http::{Fetch, Request};
 use std::thread as pool;
 mod policy;
+mod device;
 pub struct Form { taps: u32 }
 impl Form {
     pub fn new(cx: &mut App) -> Self {
@@ -60,6 +62,7 @@ impl Form {
             let endpoint = url.replace("/login", "/profile");
             let profile = cx.background(move || {
                 std::thread::sleep(std::time::Duration::from_millis(5));
+                assert_eq!(device::label("profile").as_deref(), Ok("installed:profile"));
                 Profile(Request::get(endpoint).send_blocking().unwrap().text())
             }).await;
             assert_eq!(profile.0, "ok");
@@ -214,7 +217,34 @@ fn same_source_signed_update() {
     let cargo = app.join("Cargo.toml");
     let manifest = fs::read_to_string(&cargo)
         .unwrap()
-        .replace("native = [\"prism/native\"]", "native = [\"prism/db\"]");
+        .replace("native = [\"prism/native\"]", "native = [\"prism/db\"]")
+        + r#"
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+platform-impl = { path = "../platform-impl" }
+"#;
+    // This dependency cannot be compiled for the portable target. The
+    // native build already has it and an ordinary app function calls it.
+    let platform_lib = dir.path().join("platform-impl");
+    fs::create_dir_all(platform_lib.join("src")).unwrap();
+    fs::write(
+        platform_lib.join("Cargo.toml"),
+        r#"
+[package]
+name = "platform-impl"
+version = "0.1.0"
+edition = "2024"
+"#,
+    )
+    .unwrap();
+    fs::write(
+        platform_lib.join("src/lib.rs"),
+        r#"
+#[cfg(target_arch = "wasm32")]
+compile_error!("native-only platform crate");
+pub fn prefix() -> &'static str { "installed" }
+"#,
+    )
+    .unwrap();
     fs::write(&cargo, &manifest).unwrap();
     fs::copy(repo.join("Cargo.lock"), app.join("Cargo.lock")).unwrap();
     let source = app.join("src");
@@ -268,6 +298,18 @@ fn same_source_signed_update() {
     fs::create_dir(source.join("sign_in")).unwrap();
     fs::write(source.join("lib.rs"), APP).unwrap();
     fs::write(source.join("sign_in/mod.rs"), &form).unwrap();
+    fs::write(source.join("sign_in/delimiter.txt"), ":").unwrap();
+    fs::write(
+        source.join("sign_in/device.rs"),
+        r#"
+use platform_impl as sdk;
+pub(super) fn label(value: &str) -> Result<String, String> {
+    let separator = include_str!("delimiter.txt");
+    Ok(format!("{}{separator}{value}", sdk::prefix()))
+}
+"#,
+    )
+    .unwrap();
     fs::write(
         source.join("sign_in/policy.rs"),
         "pub(super) fn accepted(status: u16) -> bool { status == 204 }",
@@ -408,6 +450,7 @@ fn same_source_signed_update() {
         });
     };
     let packet = build("1");
+    assert!(packet.windows(b"label/".len()).any(|s| s == b"label/"));
     assert!(
         packet
             .windows(b"prism_native_v1".len())

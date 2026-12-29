@@ -131,11 +131,25 @@ impl Overlay {
         if self.methods.is_empty() && (!guest || self.issues.is_empty()) {
             return Ok(None);
         }
-        let base = folder(p).join(if guest {
-            "portable-src"
-        } else {
-            "installed-src"
-        });
+        // A removed source file must never be picked up from an older
+        // overlay. Different module layouts have separate directories.
+        let mut layout = ring::digest::Context::new(&ring::digest::SHA256);
+        for path in self.sources.keys() {
+            layout.update(path.as_os_str().as_encoded_bytes());
+            layout.update(&[0]);
+        }
+        let key = layout.finish();
+        let tree: String = key.as_ref()[..12]
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let base = folder(p)
+            .join(if guest {
+                "portable-src"
+            } else {
+                "installed-src"
+            })
+            .join(tree);
         for (rel, text) in &self.sources {
             let path = base.join(rel);
             let text = rewrite::includes(rel, text)?;
@@ -212,11 +226,14 @@ fn receipt(p: &Project, plan: &Plan) -> Result<PathBuf, String> {
     Ok(folder(p).join("installed").join(format!("{hex}.json")))
 }
 
-pub(crate) fn built(p: &Project) -> Result<(), String> {
+pub(crate) fn built(p: &Project, release: bool) -> Result<(), String> {
     let Some(plan) = Plan::load(p)? else {
         return Ok(());
     };
-    let path = receipt(p, &plan)?;
+    let mut path = receipt(p, &plan)?;
+    if !release {
+        path.set_extension("dev.json");
+    }
     let source = Overlay::prepare(p, false)?;
     let bytes = serde_json::to_vec_pretty(&source.methods).map_err(|e| e.to_string())?;
     save(&path, &bytes).map_err(|e| e.to_string())
@@ -226,7 +243,12 @@ pub(super) fn verify(p: &Project, plan: &Plan, required: &[String]) -> Result<()
     if required.is_empty() {
         return Ok(());
     }
-    let path = receipt(p, plan)?;
+    let mut path = receipt(p, plan)?;
+    // A development run must never silently bless changes against an
+    // existing distribution build of the same version and flavor.
+    if !path.try_exists().map_err(|e| e.to_string())? {
+        path.set_extension("dev.json");
+    }
     let bytes = match fs::read(&path) {
         Ok(b) => b,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
