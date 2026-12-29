@@ -9,6 +9,7 @@ prism run <target> [options]            Build and run
 prism dev <target> [options]            Run, rebuild and restart on save (keeps the screen)
 prism build <target> [options]          Build release artifacts
 prism publish <target> [options]        Upload a store build (or notarize, macOS --direct)
+prism ota <init|build>                  Configure or build a signed Rust update
 prism config [--flavor <name>]          Print the resolved, validated Prism.toml
 prism devices                           List simulators, emulators and devices
 ```
@@ -43,6 +44,16 @@ shipping](platforms/windows.md#running-and-shipping)).
 The bundling scripts and the platform sources (the Swift bridge and widget
 extension, the Android Java host) are embedded in the binary and written under
 `<target dir>/prism/platform` when they change, so projects need nothing else.
+
+## Signed updates
+
+`prism ota init --url <https-url> --key <new-file> [--module <name>]`
+creates an external signing key and adds `[updates]` to `Prism.toml`.
+New projects already have `src/logic.rs` wired into the app. Updates are
+disabled by default. After shipping the enabled native build, use
+`prism ota build --revision <n> --key <file> [--flavor <name>]` to create
+a signed file to serve at that URL. See [signed screen updates](guide/ota.md)
+for the supported Rust types, rollout and recovery.
 
 ## `Prism.toml`
 

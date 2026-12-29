@@ -155,6 +155,8 @@ pub use surfaces::{
     PlatformRequest, PlatformServices, SNode, Widget, WidgetConfig, WidgetEntry, WidgetFamily,
     WidgetOption, WidgetParameter, WidgetReload,
 };
+#[doc(hidden)]
+pub use task::run_in_background;
 pub use task::{AsyncApp, Background, Sleep, TaskHandle, WakeUi};
 pub use task::{DEFAULT_BACKGROUND_THREADS, background_threads, set_background_threads};
 pub use text_edit::{

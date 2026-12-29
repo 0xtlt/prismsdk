@@ -24,6 +24,7 @@ mod jwt;
 mod linux;
 mod msix;
 mod new;
+mod ota;
 mod play;
 mod privacy;
 mod publish;
@@ -50,6 +51,7 @@ USAGE:
     prism dev <target> [options]            Run, rebuild and restart on save (keeps the screen)
     prism build <target> [options]          Build release artifacts
     prism publish <target> [options]        Upload a store build (or notarize, macOS --direct)
+    prism ota <init|build>                  Prepare a signed update (see prism ota --help)
     prism config [--flavor <name>]          Print the resolved, validated Prism.toml
     prism devices                           List simulators, emulators and devices
 
@@ -260,6 +262,7 @@ fn run(args: &[String]) -> Result<(), String> {
             print!("{}", project.resolved_toml()?);
             Ok(())
         }
+        "ota" => ota::run(&args[1..]),
         "publish" => {
             let target = parse_target(args.get(1).map(String::as_str)).ok_or(
                 "usage: prism publish <android|ios|tvos|watchos|visionos|macos> [--flavor <name>] [--dry-run]",
@@ -505,10 +508,15 @@ fn build(p: &Project, target: Target, o: &Options) -> Result<(), String> {
         // A separate target dir: switching web ↔ native doesn't rebuild everything.
         cmd.args(["--no-default-features", "--features", "web", "--target-dir"])
             .arg(p.target_dir.join("web"));
-    } else if target == Target::Macos {
+    } else {
         // The code of the protected resources `[permissions]` declares, as in
         // `macos-app.sh`'s build: the two share their artifacts.
-        let features = p.permission_features();
+        let mut features = if target == Target::Macos {
+            p.permission_features()
+        } else {
+            Vec::new()
+        };
+        ota::configure(p, &mut cmd, &mut features)?;
         if !features.is_empty() {
             cmd.arg("--features").arg(features.join(","));
         }
@@ -677,7 +685,8 @@ fn apple_command(
     }
     // The prismsdk features `[permissions]` turn on, for every cargo build
     // the script runs (`--features prism/location,…`).
-    let features = p.permission_features();
+    let mut features = p.permission_features();
+    ota::configure(p, &mut cmd, &mut features)?;
     if !features.is_empty() {
         cmd.env("PRISM_FEATURES", features.join(","));
     } else if let Some(name) = p

@@ -50,6 +50,7 @@ set -eu
 cargo build --locked --release -p prismsdk-ota --target wasm32-unknown-unknown --example counter_update
 export PRISM_TEST_OTA_WASM="$(cd "${CARGO_TARGET_DIR:-target}" && pwd)/wasm32-unknown-unknown/release/examples/counter_update.wasm"
 cargo test --locked -p prismsdk-ota --all-targets -- --include-ignored --test-threads=1
+cargo test --locked -p prismsdk-cli --test ota -- --ignored
 """
 
 [tasks.build]

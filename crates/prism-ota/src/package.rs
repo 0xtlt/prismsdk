@@ -106,6 +106,15 @@ impl Target {
         cx: &AsyncApp,
         url: impl Into<String>,
     ) -> Background<Result<Option<Prepared>, Error>> {
+        self.check_after(cx, url, self.native_revision)
+    }
+
+    pub(crate) fn check_after(
+        self,
+        cx: &AsyncApp,
+        url: impl Into<String>,
+        highest: u64,
+    ) -> Background<Result<Option<Prepared>, Error>> {
         let url = url.into();
         cx.background(move || {
             if !allowed_endpoint(&url) {
@@ -117,7 +126,7 @@ impl Target {
                 .send_blocking()
                 .map_err(|_| Error::Download)?;
             match response.status {
-                200 => self.prepare(response.body).map(Some),
+                200 => self.prepare_after(response.body, highest).map(Some),
                 204 | 304 => Ok(None),
                 _ => Err(Error::Download),
             }
@@ -185,8 +194,12 @@ impl Target {
     /// Verify the package, then prepare a bounded interpreter. Do this on a
     /// background worker. The live screen is untouched until `Slot::activate`.
     pub fn prepare(&self, packet: Vec<u8>) -> Result<Prepared, Error> {
+        self.prepare_after(packet, self.native_revision)
+    }
+
+    fn prepare_after(&self, packet: Vec<u8>, highest: u64) -> Result<Prepared, Error> {
         let revision = self.verify(&packet)?;
-        if revision <= self.native_revision {
+        if revision <= highest {
             return Err(Error::Stale);
         }
         let vm = Vm::load(&packet[HEADER..packet.len() - SIGNATURE])?;
@@ -200,13 +213,18 @@ impl Target {
     }
 }
 
-fn allowed_endpoint(url: &str) -> bool {
-    url.starts_with("https://")
-        || url
-            .strip_prefix("http://")
-            .and_then(|s| s.split(['/', '?', '#']).next())
-            .and_then(|authority| authority.parse::<std::net::SocketAddr>().ok())
-            .is_some_and(|addr| addr.ip().is_loopback())
+/// Whether transport to this publisher uses HTTPS or a loopback test socket.
+pub fn allowed_endpoint(url: &str) -> bool {
+    url.strip_prefix("https://").is_some_and(|s| {
+        !s.split(['/', '?', '#'])
+            .next()
+            .unwrap_or_default()
+            .is_empty()
+    }) || url
+        .strip_prefix("http://")
+        .and_then(|s| s.split(['/', '?', '#']).next())
+        .and_then(|authority| authority.parse::<std::net::SocketAddr>().ok())
+        .is_some_and(|addr| addr.ip().is_loopback())
 }
 
 #[test]

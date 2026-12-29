@@ -1,17 +1,110 @@
 # Signed screen updates (experimental)
 
-An over-the-air (OTA) update can correct one Rust handler while its screen
-stays mounted. For example, a counter should advance to the next multiple
-of the selected step. The installed version always adds one. The fix needs
-the count and the step. The text being edited on the same screen can stay
-private to the app.
+An over-the-air (OTA) update can change the result of a Rust calculation
+while a screen stays mounted. The application still owns the screen, its
+state and every side effect. An installed app needs **one native release
+with updates enabled** before it can receive a correction.
 
-Enable `ota` on the app's `prismsdk` dependency. Existing apps have to ship
-a build that opts in first. With the feature off there is no interpreter
-dependency. With it on, each `Slot` starts native, without allocating an
-interpreter, performing I/O or encoding messages.
+## Start with one Rust file
 
-## Keep state and effects in the app
+Projects from `prism new` already call `logic::advance` in `src/logic.rs`.
+Updates are off by default. From the project directory, choose an HTTPS
+endpoint you control and a new signing key file outside the workspace.
+
+```sh
+prism ota init --url https://updates.example.org/latest --key ../release.der
+prism build ios
+```
+
+`init` adds `[updates]` to `Prism.toml`, with the endpoint, public key and
+`enabled = true`. Back up the private key separately. Only the publisher
+needs it. Build the first native version with the Prism CLI and distribute
+it through your usual channel. Direct Cargo builds and web builds keep
+the ordinary Rust implementation.
+
+To correct the counter, edit the body of `advance` in that same file. Leave
+the function signature and all callers in place. For example, to count by
+five, use `count.saturating_add(5)`. Run your tests, then build the update.
+
+```sh
+prism ota build --revision 1 --key ../release.der
+```
+
+Prism generates the WebAssembly library, builds it with the
+`wasm32-unknown-unknown` target, signs the result and checks that the
+interpreter can load it. The command prints a local `.prism` path. Test the
+file with the installed build, then serve it at the configured URL with
+HTTP 200. Return 204 when there is no update. Hosting stays under your
+control. Use an increasing revision for each new correction.
+
+On launch, Prism restores the last confirmed update and checks the endpoint
+on its background pool. The UI can use native logic immediately. A result
+already shown stays in app state until the screen recomputes it. The first
+call after activation uses the correction. Keep the endpoint accessible
+before sign-in if a fix might affect the sign-in screen.
+
+## Bring an existing module
+
+For example, the sign-in screen might show “Retry” when the user cancels.
+The native provider can pass just the cancellation status to `src/login.rs`.
+A corrected file could look like this.
+
+```rust
+pub enum Notice { Cancelled, Retry }
+
+pub fn notice(cancelled: bool) -> Notice {
+    if cancelled { Notice::Cancelled } else { Notice::Retry }
+}
+
+pub fn retry_delay(attempt: u32, limit: u32) -> u32 {
+    attempt.saturating_mul(2).min(limit)
+}
+```
+
+Replace `mod login;` with `prism::logic!(login);` and call
+`login::start_updates(cx);` once at the beginning of the `Application::run`
+closure. Keep `prism_build::link_app()` in `build.rs`. Use `--module login`
+with `prism ota init` instead of the default `logic`. Calls such as
+`login::notice(cancelled)` stay the same. Prism generates the binding for
+every public function in the selected file. Private helpers travel with it.
+
+- Use a single self-contained file of pure functions. The CLI accepts
+  named inputs and an explicit, owned result. Use booleans, fixed-width
+  integers up to 64 bits, `char`, `String`, tuples, `Option`, `Result`,
+  `Box`, `Vec` and plain structs or enums declared there. Inputs can also
+  use `&str`, `&[T]` or `&T`. Prism derives the codecs. Keep the file
+  independent of external crates and platform APIs.
+  The compiler checks types. The author still has to keep functions pure.
+- Keep passwords, tokens, authorization, network requests and navigation
+  effects in the native app. Prefer a small enum the host can act on.
+  Decoding a valid enum guarantees its shape. Check business constraints
+  separately before taking an action.
+- The package is scoped to the project's base bundle ID, flavor, public key,
+  module, app version and a digest of function signatures and data types.
+  Use the same `--flavor` for native and update builds. Build a fix from
+  the released version. Changes to signatures, parameter names or message
+  types can require another native build. Adding a platform API always does.
+  To retire a fix in the same app version, set `[updates] native_revision`
+  to the last revision incorporated in the binary.
+- A native call with no active update only checks a flag. Updated calls run
+  on the caller's thread and share compiled code across threads. Each gets
+  fresh, isolated memory. A failed calculation uses the native body for
+  that call and rolls the module back for subsequent calls. Signed code can
+  still produce a valid but incorrect answer. Test before rollout.
+- Prism saves the trial revision before activation and queues a checkpoint
+  after confirmation or rollback in the app's data directory. An interrupted
+  trial keeps the previous confirmed code. Without a data directory the
+  update lasts only for the process. See [recovery](#recovery-and-retirement)
+  and [limits](#limits-and-distribution).
+
+## Custom handlers with explicit validation
+
+For control over message validation, scheduling or persistence, enable
+`ota` on the app's `prismsdk` dependency and use a `Slot` directly. The
+rest of this guide describes that lower-level API. A counter should advance
+to the next multiple of its selected step. The installed version always
+adds one. The fix needs the count and the step. The text being edited on
+the same screen can stay private to the app.
 
 Pick one input and output type per handler. Use ordinary Rust types with
 Serde. Here the input is `(count, step)` and the result is `(next, at_limit)`.
@@ -175,5 +268,6 @@ before enabling it in a distributed app.
 
 In this repository, `mise run test-ota` builds the Rust example, signs it
 with a disposable key and exercises the handoff on a mirrored Prism screen
-over loopback. It also checks parallel work, rollback, offline recovery and
-retirement by a newer native build.
+over loopback. It also builds a login module with the CLI and runs the same
+native executable against damaged, incompatible, working and faulty updates,
+then restarts it offline.

@@ -559,6 +559,11 @@ fn cargo_build(
     p.apply_compile_env(&mut cmd);
     cmd.current_dir(&p.root)
         .args(["build", "--release", "-p", &p.package]);
+    let mut features = Vec::new();
+    crate::ota::configure(p, &mut cmd, &mut features)?;
+    if !features.is_empty() {
+        cmd.arg("--features").arg(features.join(","));
+    }
     if let Some(t) = triple {
         cmd.args(["--target", t]);
         if let Some((k, v)) = static_unwind(t, |k| std::env::var(k).ok()) {
@@ -663,6 +668,7 @@ fn docker_args(
         args.push("-e".into());
         args.push(format!("{k}={v}"));
     }
+    let feature = crate::ota::docker(p, &mut args)?;
     args.extend(["-w".into(), project, CROSS_IMAGE.into()]);
     args.extend(
         [
@@ -676,6 +682,9 @@ fn docker_args(
         ]
         .map(String::from),
     );
+    if let Some(feature) = feature {
+        args.extend(["--features".into(), feature]);
+    }
     Ok(args)
 }
 

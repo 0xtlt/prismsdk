@@ -9,9 +9,11 @@ bumps the minor version). Every crate of the workspace shares one version.
 
 ### Added
 
-- Experimental `ota` feature for signed updates to selected Rust screen
-  handlers. The app keeps native rendering and state, can run updated logic
-  on Prism's background pool, and falls back on a failed update.
+- Experimental signed updates for pure Rust functions. Projects from
+  `prism new` include `src/logic.rs`. Opt in with `prism ota init`, then
+  compile and sign fixes from that file with `prism ota build`. The app
+  keeps native rendering, state and worker threads and rolls back a failed
+  update. The `ota` feature also exposes typed handlers for custom validation.
 
 ## 0.7.5 (2026-12-16)
 

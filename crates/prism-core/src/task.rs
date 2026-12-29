@@ -384,7 +384,8 @@ pub fn background_threads() -> usize {
 
 /// Runs `job` on the [`AsyncApp::background`] pool, outside any task
 /// (answers to an app scheme's requests, #343). A panic in it is caught.
-pub(crate) fn run_in_background(job: impl FnOnce() + Send + 'static) {
+#[doc(hidden)]
+pub fn run_in_background(job: impl FnOnce() + Send + 'static) {
     pool::global().submit(Box::new(job));
 }
 

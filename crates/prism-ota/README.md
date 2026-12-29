@@ -1,12 +1,13 @@
 # prism-ota
 
-Experimental, opt-in over-the-air corrections for one Rust handler at a time.
+Experimental, opt-in over-the-air corrections for a module of Rust functions.
 The installed app owns views, application state, effects and worker threads.
 It runs native code until it activates a compatible Ed25519-signed WebAssembly
 module. The interpreter exposes no system functions to the module.
 
-Use the `ota` feature of `prismsdk` in the application and `prismsdk-ota`
-in the separately built `wasm32-unknown-unknown` update. See the
+Start with `prism ota init` in an app from `prism new`. Edit the functions in
+`src/logic.rs` and use `prism ota build` to compile and sign a correction.
+For explicit message handling use the `ota` feature and `Slot`. See the
 [guide](https://prismsdk.dev/guide/ota.html) for the trust model, limits,
 publishing, rollback and distribution considerations.
 

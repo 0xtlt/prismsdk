@@ -5,8 +5,10 @@
 //! receives JSON and returns a proposed result the screen must validate.
 //! No platform functions are exposed to the module.
 //!
-//! Use `prism::ota` (the `ota` feature) in the app, and `prism_ota::export!`
-//! in a `wasm32-unknown-unknown` cdylib. See the [guide](https://prismsdk.dev/guide/ota.html).
+//! Use `prism ota init` and `prism ota build` with ordinary functions in
+//! `src/logic.rs`. For explicit handling, use `prism::ota` in the app and
+//! `prism_ota::export!` in a `wasm32-unknown-unknown` cdylib.
+//! See the [guide](https://prismsdk.dev/guide/ota.html).
 
 #![warn(missing_docs)]
 #![deny(unsafe_code)]
@@ -15,17 +17,23 @@
 pub const MAX_MESSAGE: usize = 64 * 1024;
 
 #[cfg(not(target_arch = "wasm32"))]
+mod logic;
+#[cfg(not(target_arch = "wasm32"))]
 mod package;
 #[cfg(not(target_arch = "wasm32"))]
 mod slot;
 #[cfg(not(target_arch = "wasm32"))]
 mod vm;
 #[cfg(not(target_arch = "wasm32"))]
-pub use package::{Error, MAX_PACKAGE, Prepared, Target};
+#[doc(hidden)]
+pub use logic::Logic;
+#[cfg(not(target_arch = "wasm32"))]
+pub use package::{Error, MAX_PACKAGE, Prepared, Target, allowed_endpoint};
 #[cfg(not(target_arch = "wasm32"))]
 pub use slot::{MAX_CHECKPOINT, Reply, Slot};
 
-#[cfg(target_arch = "wasm32")]
+#[doc(hidden)]
+pub use serde;
 #[doc(hidden)]
 pub use serde_json;
 
