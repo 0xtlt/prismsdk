@@ -152,6 +152,18 @@ fn compile_time_resources_stay_relative_to_the_original_file() {
     let rebased = rewrite::includes(Path::new("src/pages/title.rs"), source).unwrap();
     assert!(rebased.contains("CARGO_MANIFEST_DIR") && rebased.contains("src/pages"));
     assert!(rebased.contains(r#"include_bytes!("/usr/data")"#));
+    if cfg!(windows) {
+        let paths = r##"fn files() {
+            include_bytes!(r"\rooted\data");
+            include_str!(r"C:\app\name.txt");
+            include_bytes!(r"\\server\share\data");
+            include!(r"C:generated.rs");
+        }"##;
+        assert_eq!(
+            rewrite::includes(Path::new("src/lib.rs"), paths).unwrap(),
+            paths
+        );
+    }
 }
 
 #[test]

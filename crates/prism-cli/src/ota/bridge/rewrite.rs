@@ -248,6 +248,17 @@ fn fingerprint(path: &str, module: &str, label: &str, tokens: TokenStream) -> St
 // Resolve relative includes against the original module. No assets, keys,
 // headers or other non-source files need to be copied into the overlay.
 pub(super) fn includes(path: &std::path::Path, text: &str) -> Result<String, String> {
+    // On Windows a rooted path without a drive (e.g. /usr/data) is
+    // considered relative by Path::is_relative. Neither rooted nor
+    // drive-prefixed names should be joined to the module directory.
+    fn module_relative(path: &str) -> bool {
+        use std::path::Component::{CurDir, Normal, ParentDir};
+        matches!(
+            std::path::Path::new(path).components().next(),
+            Some(CurDir | ParentDir | Normal(_))
+        )
+    }
+
     fn rebase(stream: TokenStream, parent: &str, changes: &mut Changes) {
         let mut name = false;
         let mut bang = false;
@@ -258,7 +269,7 @@ pub(super) fn includes(path: &std::path::Path, text: &str) -> Result<String, Str
                     let mut tokens = g.stream().into_iter();
                     if let Some(TokenTree::Literal(lit)) = tokens.next()
                         && let Ok(value) = syn::parse_str::<syn::LitStr>(&lit.to_string())
-                        && std::path::Path::new(&value.value()).is_relative()
+                        && module_relative(&value.value())
                     {
                         let span = lit.span().byte_range();
                         let expr =
