@@ -20,7 +20,7 @@ const MAX_BODY: u64 = 768 * 1024;
 // Query the actual application configuration. The publisher separately
 // checks the returned directory against its project before reading files.
 pub fn asset_directory(wasm: &[u8]) -> Result<Option<String>, Error> {
-    Instance::load(wasm)?.send(Command::AssetDirectory)
+    Instance::preview(wasm)?.send(Command::AssetDirectory)
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -62,21 +62,49 @@ impl Config {
         wasm: &[u8],
         sign: impl FnOnce(&[u8]) -> [u8; 64],
     ) -> Result<Vec<u8>, Error> {
-        check_app(wasm)?;
+        let checked = check_app(wasm)?;
+        self.sign_app(revision, &checked, sign)
+    }
+
+    pub fn sign_app(
+        &self,
+        revision: u64,
+        checked: &AppCheck<'_>,
+        sign: impl FnOnce(&[u8]) -> [u8; 64],
+    ) -> Result<Vec<u8>, Error> {
         let policy = self.policy();
-        let packet = policy.package(revision, wasm, sign)?;
+        let packet = policy.package(revision, checked.wasm, sign)?;
         policy.open(&packet)?;
         Ok(packet)
     }
 }
 
-/// Run the publisher's first-paint check without a signing key. The guest's
-/// device, database and network requests are never dispatched here.
-pub fn check_app(wasm: &[u8]) -> Result<(), Error> {
+#[derive(Debug)]
+pub struct AppCheck<'a> {
+    wasm: &'a [u8],
+    pub methods: Vec<String>,
+    pub first_render: bool,
+}
+
+/// Check the first paint without a signing key. Stop at a native method
+/// instead of executing it on the publisher or inventing a return value.
+pub fn check_app(wasm: &[u8]) -> Result<AppCheck<'_>, Error> {
     if wasm.len() > super::MAX_PAYLOAD {
         return Err(Error::Package);
     }
-    let mut vm = Instance::load(wasm)?;
+    let mut vm = Instance::preview(wasm)?;
+    let result = first_render(&mut vm);
+    if !vm.needs_device() {
+        result?;
+    }
+    Ok(AppCheck {
+        wasm,
+        first_render: !vm.needs_device(),
+        methods: vm.required,
+    })
+}
+
+fn first_render(vm: &mut Instance) -> Result<(), Error> {
     let app = App::new();
     vm.present(&app, Command::Boot(boot(&app)))?;
     let first = vm.present(

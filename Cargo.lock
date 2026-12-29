@@ -1563,6 +1563,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "inventory"
+version = "0.3.29"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "788ca6fc4011e5807409aa60950a718845b4e834e6d6aa65163a23a576bc6a41"
+dependencies = [
+ "rustversion",
+]
+
+[[package]]
 name = "ipnet"
 version = "2.12.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2238,9 +2247,12 @@ dependencies = [
  "prismsdk-build",
  "prismsdk-core",
  "prismsdk-ota",
+ "proc-macro2",
+ "quote",
  "ring",
  "serde",
  "serde_json",
+ "syn 2.0.119",
  "tempfile",
  "toml",
  "ureq",
@@ -2366,6 +2378,7 @@ dependencies = [
 name = "prismsdk-ota"
 version = "0.7.5"
 dependencies = [
+ "inventory",
  "prismsdk-core",
  "prismsdk-db",
  "prismsdk-http",

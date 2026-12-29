@@ -31,12 +31,25 @@ pub fn run() {
 const FORM: &str = r#"
 use prism::prelude::*;
 use prism::http::{Fetch, Request};
+use std::thread as pool;
 mod policy;
 pub struct Form { taps: u32 }
 impl Form {
     pub fn new(cx: &mut App) -> Self {
         let taps = cx.storage().get("taps").and_then(|v| v.parse().ok()).unwrap_or(99);
         Self { taps }
+    }
+    // Both the original binary and a later OTA callback use this private,
+    // unannotated method. A WASI build cannot spawn the thread directly.
+    fn advance(&mut self, step: u32, label: &str) -> String {
+        let current = self.taps;
+        let label = label.to_owned();
+        let (next, message) = pool::spawn(move || {
+            assert_ne!(std::env::consts::ARCH, "wasm32");
+            (current + step, format!("{label} {}", current + step))
+        }).join().unwrap();
+        self.taps = next;
+        message
     }
     async fn submit(cx: prism::AsyncApp, url: &str) {
         let response = cx.fetch(Request::get(url)).await.unwrap();
@@ -73,7 +86,10 @@ impl Render for Form {
             .child(text(format!("Sign in {}", self.taps)))
             .child(picture("badges/prism.png"))
             .child(text("badges/prism.png"))
-            .child(button("Count").id("count").on_click(cx.listener(|me, _, _| me.taps += 1)))
+            .child(button("Count").id("count").on_click(cx.listener(|me, _, _| {
+                let label = me.advance(1, "résultat");
+                assert_eq!(label, format!("résultat {}", me.taps));
+            })))
             .child(button("Continue").id("submit").on_click(cx.listener(|_, _, cx| {
                 cx.spawn(async move |_, cx| Form::submit(cx, "ENDPOINT").await);
             }))))
@@ -281,7 +297,7 @@ fn same_source_signed_update() {
     // Ordinary edits, including a new private generic helper.
     let fix = form
         .replace("Sign in", "Bonjour")
-        .replace("taps += 1", "taps += 2");
+        .replace("advance(1,", "advance(2,");
     fs::write(source.join("sign_in/mod.rs"), &fix).unwrap();
     fs::write(
         source.join("sign_in/policy.rs"),
@@ -392,14 +408,48 @@ fn same_source_signed_update() {
         });
     };
     let packet = build("1");
+    assert!(
+        packet
+            .windows(b"prism_native_v1".len())
+            .any(|s| s == b"prism_native_v1")
+    );
+    assert!(
+        packet
+            .windows(b"Form::advance/".len())
+            .any(|s| s == b"Form::advance/")
+    );
+    assert_eq!(
+        fs::read_to_string(source.join("sign_in/mod.rs")).unwrap(),
+        fix
+    );
+    // A changed native body must fail at publication, without overwriting
+    // the last valid package or routing to a same-named older function.
+    fs::write(
+        source.join("sign_in/mod.rs"),
+        fix.replace("current + step", "current + step + 3"),
+    )
+    .unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_prism"))
+        .current_dir(&app)
+        .args(["ota", "build", "--revision", "1", "--key", "../test.der"])
+        .env("CARGO_TARGET_DIR", &target)
+        .env_remove("PRISM_FLAVOR")
+        .output()
+        .unwrap();
+    let error = String::from_utf8_lossy(&result.stderr);
+    assert!(
+        !result.status.success() && error.contains("Form::advance was added or changed"),
+        "{error}"
+    );
+    fs::write(source.join("sign_in/mod.rs"), &fix).unwrap();
     let mut damaged = packet.clone();
     damaged[99] ^= 1;
     check(&damaged, "native");
     check(&packet, "native"); // Staged on the installed native binary.
     check(&packet, "fixed"); // Activated on cold start. A replay is ignored.
     let broken = fix.replace("Bonjour", "Broken").replace(
-        "|me, _, _| me.taps += 2",
-        "|_, _, cx| { cx.storage().set(\"partial\", \"bad\"); panic!(\"bad edit\") }",
+        "|me, _, _| {",
+        "|me, _, cx| { cx.storage().set(\"partial\", \"bad\"); panic!(\"bad edit\");",
     );
     fs::write(source.join("sign_in/mod.rs"), broken).unwrap();
     let trial = build("2");

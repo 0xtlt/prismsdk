@@ -1,5 +1,6 @@
 //! One project configuration, shared by the installed app and its publisher.
 mod assets;
+mod bridge;
 mod publish;
 #[cfg(test)]
 mod tests;
@@ -10,6 +11,7 @@ use prism_ota::app::Config;
 use serde::{Deserialize, Serialize};
 use std::process::Command;
 
+pub(crate) use bridge::{built, compiler};
 pub use publish::run;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -104,10 +106,12 @@ impl Plan {
 }
 
 // Cargo tracks the SDK's option_env! and recompiles it when the public
-// configuration changes. There is no generated Rust or build.rs hook.
+// configuration changes. Only methods that require an installed
+// implementation receive a registration in the temporary source tree.
 pub fn configure(p: &Project, cmd: &mut Command, features: &mut Vec<String>) -> Result<(), String> {
     cmd.env_remove("PRISM_OTA_CONFIG");
     if let Some(plan) = Plan::load(p)? {
+        bridge::configure(p, cmd, false)?;
         cmd.env("PRISM_OTA_CONFIG", plan.json()?);
         features.push(plan.feature);
     }
@@ -119,5 +123,6 @@ pub fn docker(p: &Project, args: &mut Vec<String>) -> Result<Option<String>, Str
         return Ok(None);
     };
     args.extend(["-e".into(), format!("PRISM_OTA_CONFIG={}", plan.json()?)]);
+    bridge::docker(p, args)?;
     Ok(Some(plan.feature))
 }

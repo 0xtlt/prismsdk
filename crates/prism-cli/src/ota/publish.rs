@@ -68,12 +68,22 @@ pub fn run(args: &[String]) -> Result<(), String> {
         "check" => {
             let project = Project::find_with_flavor(flavor, FlavorMode::Normal)?;
             let wasm = portable_app(&project, &super::feature(&project)?, code_only)?;
-            prism_ota::app::check_app(&wasm)
+            let check = prism_ota::app::check_app(&wasm)
                 .map_err(|e| format!("cannot start the portable application: {e}"))?;
-            println!(
-                "Portable app built and rendered its first screen ({} bytes). No package signed.",
-                wasm.len()
-            );
+            if let Some(plan) = Plan::load(&project)? {
+                super::bridge::verify(&project, &plan, &check.methods)?;
+            }
+            if check.first_render {
+                println!(
+                    "Portable app built and rendered its first screen ({} bytes). No package signed.",
+                    wasm.len()
+                );
+            } else {
+                println!(
+                    "Portable app built ({} bytes). First screen requires an installed native method. Test it on the device. No package signed.",
+                    wasm.len()
+                );
+            }
         }
         "build" => {
             let key = key.ok_or(HELP)?;
@@ -172,9 +182,17 @@ pub(super) fn package(
         return Err("signing key does not match [updates] public_key".into());
     }
     let wasm = portable_app(p, &plan.feature, code_only)?;
+    let check = prism_ota::app::check_app(&wasm)
+        .map_err(|e| format!("cannot start the portable application: {e}"))?;
+    super::bridge::verify(p, &plan, &check.methods)?;
+    if !check.first_render {
+        eprintln!(
+            "prism: the first screen needs installed code. Test first render on a device before rollout."
+        );
+    }
     let packet = plan
         .config
-        .package(revision, &wasm, |m| {
+        .sign_app(revision, &check, |m| {
             key.sign(m).as_ref().try_into().unwrap()
         })
         .map_err(|e| format!("cannot package the application: {e}"))?;
@@ -197,11 +215,12 @@ fn portable_app(p: &Project, feature: &str, code_only: bool) -> Result<Vec<u8>, 
 }
 
 // Use Cargo's real target, including path dependencies, modules, generated
-// strings and build scripts. The CLI never parses the application's sources.
+// strings and build scripts. Only native method bodies are substituted.
 fn compile(p: &Project, feature: &str, target: &Path) -> Result<Vec<u8>, String> {
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let mut cmd = Command::new(cargo);
     p.apply_compile_env(&mut cmd);
+    super::bridge::configure(p, &mut cmd, true)?;
     let mut features = p.permission_features();
     features.push(feature.into());
     // Keep independently built flavors apart through signing, including

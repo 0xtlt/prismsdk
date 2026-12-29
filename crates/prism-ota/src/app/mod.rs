@@ -3,6 +3,9 @@
 //! The application runs its ordinary binary entry point once. The SDK keeps
 //! that Runtime alive for this window. No user type needs to be serializable.
 
+#[doc(hidden)]
+pub mod native;
+
 #[cfg(target_os = "wasi")]
 mod guest;
 #[cfg(target_os = "wasi")]
@@ -14,7 +17,7 @@ mod host;
 #[cfg(not(target_arch = "wasm32"))]
 mod interpreter;
 #[cfg(not(target_arch = "wasm32"))]
-pub use host::{Config, asset_directory, check_app, wrap};
+pub use host::{AppCheck, Config, asset_directory, check_app, wrap};
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use prism_core::update::supports_asset;

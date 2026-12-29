@@ -197,6 +197,9 @@ fn check_flags(target: Target, o: &Options) -> Result<(), String> {
 }
 
 fn main() -> ExitCode {
+    if let Some(code) = ota::compiler() {
+        return code;
+    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     match run(&args) {
         Ok(()) => ExitCode::SUCCESS,
@@ -335,7 +338,11 @@ fn run(args: &[String]) -> Result<(), String> {
                 "run" => run_target(&project, target, &opts),
                 "dev" => watch::dev(&project, target, &opts),
                 _ => build_target(&project, target, &opts),
+            }?;
+            if target != Target::Web && cmd != "dev" {
+                ota::built(&project)?;
             }
+            Ok(())
         }
         "devices" => devices(),
         "help" | "--help" | "-h" => {

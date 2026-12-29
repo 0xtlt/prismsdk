@@ -1,6 +1,6 @@
 //! A closed set of imports for Rust std. No WASI context, environment,
 //! inherited descriptors, preopened directories, sockets or native code.
-use super::{Command, MAX_FRAME};
+use super::{Command, MAX_FRAME, native};
 use crate::Error;
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::de::DeserializeOwned;
@@ -26,12 +26,95 @@ struct State {
     origin: Instant,
     random_left: usize,
     worker_calls: usize,
+    native_calls: usize,
+    needs_device: bool,
     sleep_left: Duration,
     reads_left: usize,
     bytes_left: usize,
     local: bool,
     #[cfg(feature = "db")]
     database_root: Option<std::path::PathBuf>,
+}
+
+// Bind one import to one installed implementation. Even an uncalled
+// dependency must resolve before we execute a new application's _start.
+fn link_native(
+    linker: &mut Linker<State>,
+    module: &Module,
+    preview: bool,
+) -> Result<Vec<String>, Error> {
+    let mut required = std::collections::BTreeSet::new();
+    for import in module.imports().filter(|i| i.module() == native::IMPORTS) {
+        let id = import.name();
+        if !native::valid_id(id) || required.len() == native::MAX_METHODS {
+            return Err(Error::Module);
+        }
+        if !required.insert(id.to_owned()) {
+            continue;
+        }
+        let method = if preview {
+            // A publisher must never invoke app code on the build machine.
+            None
+        } else {
+            let mut found = inventory::iter::<native::Method>
+                .into_iter()
+                .filter(|m| m.id == id);
+            let Some(method) = found.next() else {
+                return Err(Error::Incompatible);
+            };
+            if found.next().is_some() {
+                return Err(Error::Incompatible);
+            }
+            Some(method)
+        };
+        linker
+            .func_wrap(
+                native::IMPORTS,
+                id,
+                move |mut caller: Host<'_>,
+                      src: u32,
+                      len: u32,
+                      dst: u32,
+                      capacity: u32|
+                      -> Result<u32, wasmi::Error> {
+                    let Some(method) = method else {
+                        caller.data_mut().needs_device = true;
+                        return Err(wasmi::Error::new("first render needs the native app"));
+                    };
+                    invoke(&mut caller, method, src, len, dst, capacity)
+                        .ok_or_else(|| wasmi::Error::new("native method failed"))
+                },
+            )
+            .map_err(|_| Error::Module)?;
+    }
+    Ok(required.into_iter().collect())
+}
+
+fn invoke(
+    caller: &mut Host<'_>,
+    method: &native::Method,
+    src: u32,
+    len: u32,
+    dst: u32,
+    capacity: u32,
+) -> Option<u32> {
+    let len = len as usize;
+    let capacity = capacity as usize;
+    if len == 0 || len > native::MAX_BYTES || capacity == 0 || capacity > native::MAX_BYTES {
+        return None;
+    }
+    caller.data_mut().native_calls = caller.data().native_calls.checked_sub(1)?;
+    let memory = caller.get_export("memory")?.into_memory()?;
+    let bytes = memory.data(&*caller);
+    // Validate *both* spans before allowing side effects on the device.
+    bytes.get(dst as usize..)?.get(..capacity)?;
+    let request = bytes.get(src as usize..)?.get(..len)?;
+    let response = std::panic::catch_unwind(|| (method.invoke)(request)).ok()??;
+    if response.is_empty() || response.len() > capacity {
+        return None;
+    }
+    memory.write(caller, dst as usize, &response).ok()?;
+    Some(response.len() as u32)
 }
 
 // Selector bits: 0 = local, 1 = cloud, 2 = list keys instead of get.
@@ -236,6 +319,7 @@ fn imports(engine: &Engine) -> Result<Linker<State>, wasmi::errors::LinkerError>
 }
 
 pub(super) struct Instance {
+    pub required: Vec<String>,
     store: Store<State>,
     memory: Memory,
     input: TypedFunc<u32, u32>,
@@ -246,6 +330,18 @@ pub(super) struct Instance {
 
 impl Instance {
     pub fn load(wasm: &[u8]) -> Result<Self, Error> {
+        Self::create(wasm, false)
+    }
+
+    pub fn preview(wasm: &[u8]) -> Result<Self, Error> {
+        Self::create(wasm, true)
+    }
+
+    pub fn needs_device(&self) -> bool {
+        self.store.data().needs_device
+    }
+
+    fn create(wasm: &[u8], preview: bool) -> Result<Self, Error> {
         if wasm.len() > super::host::MAX_APP {
             return Err(Error::Package);
         }
@@ -282,6 +378,8 @@ impl Instance {
                 limits,
                 random_left: 65_536,
                 worker_calls: 0,
+                native_calls: 0,
+                needs_device: false,
                 sleep_left: Duration::ZERO,
                 reads_left: 0,
                 bytes_left: 0,
@@ -292,8 +390,9 @@ impl Instance {
         );
         store.limiter(|state| &mut state.limits);
         store.set_fuel(FUEL).map_err(|_| Error::Module)?;
-        let instance = imports(&engine)
-            .map_err(|_| Error::Module)?
+        let mut linker = imports(&engine).map_err(|_| Error::Module)?;
+        let required = link_native(&mut linker, &module, preview)?;
+        let instance = linker
             .instantiate_and_start(&mut store, &module)
             .map_err(|_| Error::Module)?;
         let input = instance
@@ -310,6 +409,7 @@ impl Instance {
         // registers its initializer. No host effects can be issued here.
         start.call(&mut store, ()).map_err(|_| Error::Execution)?;
         Ok(Self {
+            required,
             store,
             memory,
             input,
@@ -325,11 +425,13 @@ impl Instance {
     }
 
     pub fn run_job(&mut self, local: bool) -> Result<(), Error> {
+        self.store.data_mut().native_calls = 32;
         self.store.data_mut().worker_calls = 8;
         self.store.data_mut().sleep_left = Duration::from_secs(2);
         self.store.data_mut().local = local;
         let result = self.send::<()>(Command::Work);
         self.store.data_mut().worker_calls = 0;
+        self.store.data_mut().native_calls = 0;
         result
     }
 
@@ -339,9 +441,11 @@ impl Instance {
         command: Command,
     ) -> Result<super::Output, Error> {
         self.store.data_mut().reads_left = 4096;
+        self.store.data_mut().native_calls = 32;
         self.store.data_mut().bytes_left = MAX_FRAME * 4;
         let result = WINDOW.set(app, || self.send::<super::Output>(command));
         self.store.data_mut().reads_left = 0;
+        self.store.data_mut().native_calls = 0;
         let mut output = result?;
         self.resources
             .resolve(&mut output.frame)
@@ -386,6 +490,57 @@ impl Instance {
 mod tests {
     use super::*;
     use prism_core::update::{Answer, Query};
+
+    const ID: &str = "Score::run/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+    inventory::submit! {
+        native::Method { id: ID, invoke: |request| {
+            CALLS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let value: u32 = native::decode(request)?;
+            native::encode(&(value + 1))
+        }}
+    }
+
+    #[test]
+    fn bind_only_the_installed_method_and_never_execute_it_while_packaging() {
+        let calls = || CALLS.load(std::sync::atomic::Ordering::SeqCst);
+        let code = |id: &str, dst| {
+            app(
+                &format!(
+                    r#"(import "prism_native_v1" "{id}" (func $installed (param i32 i32 i32 i32) (result i32)))"#
+                ),
+                &format!(
+                    "i32.const 0 i32.const 55 i32.store8
+                      i32.const 0 i32.const 1 i32.const {dst} i32.const 8 call $installed
+                      i64.extend_i32_u i64.const 32 i64.shl i64.const {dst} i64.or"
+                ),
+            )
+        };
+        let wasm = code(ID, 2);
+        let checked = super::super::check_app(&wasm).unwrap();
+        assert_eq!(checked.methods, [ID]);
+        assert!(!checked.first_render);
+        let different = ID.replace("0123", "4567");
+        assert!(matches!(
+            Instance::load(&code(&different, 2)),
+            Err(Error::Incompatible)
+        ));
+        assert!(matches!(
+            Instance::load(&code("wrong", 2)),
+            Err(Error::Module)
+        ));
+        let run = |vm: &mut Instance| vm.send::<u32>(Command::Work);
+        let mut bad = Instance::load(&code(ID, 65535)).unwrap();
+        bad.store.data_mut().native_calls = 1;
+        assert_eq!(run(&mut bad), Err(Error::Execution));
+        assert_eq!(calls(), 0);
+        let mut vm = Instance::load(&wasm).unwrap();
+        vm.store.data_mut().native_calls = 1;
+        assert_eq!(run(&mut vm), Ok(8));
+        assert_eq!(run(&mut vm), Err(Error::Execution));
+        assert_eq!(calls(), 1);
+    }
 
     fn app(imports: &str, body: &str) -> Vec<u8> {
         wat::parse_str(format!(

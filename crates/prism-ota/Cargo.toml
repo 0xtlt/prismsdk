@@ -15,7 +15,7 @@ readme = "README.md"
 name = "prism_ota"
 
 [features]
-app = ["prism-core/ota", "prism-http/ota", "dep:scoped-tls"]
+app = ["prism-core/ota", "prism-http/ota", "dep:scoped-tls", "dep:inventory"]
 db = ["app", "dep:prism-db"]
 
 [dependencies]
@@ -28,6 +28,7 @@ serde_json.workspace = true
 # Only native hosts instantiate the interpreter and verify signatures.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 ring = "0.17"
+inventory = { version = "0.3", optional = true }
 scoped-tls = { version = "1", optional = true }
 prism-core.workspace = true
 prism-http.workspace = true
