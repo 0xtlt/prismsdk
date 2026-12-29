@@ -29,23 +29,36 @@
 //! to the UI thread. Migrations are SQL statements applied once each, in
 //! order (`PRAGMA user_version` counts them): only ever append to the list.
 
+#[cfg(feature = "ota")]
+#[doc(hidden)]
+pub mod update;
+
+#[cfg(all(feature = "ota", target_os = "wasi"))]
+pub use update::guest::{SqlitePool, sqlx};
+
 use std::future::Future;
+#[cfg(not(target_os = "wasi"))]
 use std::path::Path;
+#[cfg(not(target_os = "wasi"))]
 use std::sync::OnceLock;
 
 use prism_core::{App, AsyncApp, Background};
 
+#[cfg(not(target_os = "wasi"))]
 pub use sqlx;
+#[cfg(not(target_os = "wasi"))]
 pub use sqlx::SqlitePool;
 
 /// The bundled SQLite is 3.54.0 or later: earlier releases can return stale
 /// process memory when they open a database with a crafted `-wal` file
 /// (CVE-2026-119375, RUSTSEC-2026-0459). Building against one fails here.
+#[cfg(not(target_os = "wasi"))]
 const _: () = assert!(
     libsqlite3_sys::SQLITE_VERSION_NUMBER >= 3_054_000,
     "prism-db needs SQLite 3.54.0 or later (CVE-2026-119375)"
 );
 
+#[cfg(not(target_os = "wasi"))]
 fn runtime() -> &'static tokio::runtime::Runtime {
     static RT: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
     RT.get_or_init(|| {
@@ -64,6 +77,7 @@ pub struct Db {
     pool: SqlitePool,
 }
 
+#[cfg(not(target_os = "wasi"))]
 impl Db {
     /// Opens (creating it if needed) the SQLite file `name` in the app's
     /// shared data directory, then applies `migrations`.
@@ -90,7 +104,12 @@ impl Db {
             return Self::open_memory(name, migrations);
         };
         std::fs::create_dir_all(dir).map_err(sqlx::Error::Io)?;
-        Self::open_path(&dir.join(name), migrations)
+        let db = Self::open_path(&dir.join(name), migrations)?;
+        #[cfg(feature = "ota")]
+        if option_env!("PRISM_OTA_CONFIG").is_some() {
+            update::authorize(dir, name, migrations);
+        }
+        Ok(db)
     }
 
     /// [`open`](Self::open) without a data directory: the in-memory
@@ -175,7 +194,9 @@ impl Db {
             Ok(Db { pool })
         })
     }
+}
 
+impl Db {
     /// The database stored with `cx.set_global(db)`.
     pub fn of(cx: &AsyncApp) -> Db {
         cx.update(|app| app.global::<Db>().clone())
@@ -193,14 +214,22 @@ impl Db {
         Fut: Future<Output = R> + Send,
     {
         let pool = self.pool.clone();
-        cx.background(move || runtime().block_on(query(pool)))
+        cx.background(move || block_on(query(pool)))
     }
 
     /// Runs `query` and waits for it (outside the UI thread, or in tests).
     pub fn block_on<R, Fut: Future<Output = R>>(&self, query: impl FnOnce(SqlitePool) -> Fut) -> R {
-        runtime().block_on(query(self.pool.clone()))
+        block_on(query(self.pool.clone()))
     }
 }
+
+#[cfg(not(target_os = "wasi"))]
+fn block_on<F: Future>(future: F) -> F::Output {
+    runtime().block_on(future)
+}
+
+#[cfg(all(feature = "ota", target_os = "wasi"))]
+use update::guest::block_on;
 
 /// One plain file name on every platform: not empty, `.` or `..`, without a
 /// separator (`/`, `\`), a drive or stream (`:`) or a control character.
@@ -212,6 +241,7 @@ fn is_file_name(name: &str) -> bool {
 /// Applies the migrations not applied yet (`PRAGMA user_version` counts them).
 /// They are the app's own SQL, run as written (`AssertSqlSafe`): never build
 /// one from user input.
+#[cfg(not(target_os = "wasi"))]
 async fn migrate(pool: &SqlitePool, migrations: &[String]) -> Result<(), sqlx::Error> {
     use sqlx::AssertSqlSafe;
     let (done,): (i64,) = sqlx::query_as("PRAGMA user_version")

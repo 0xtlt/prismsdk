@@ -313,13 +313,7 @@ impl AsyncApp {
         work: impl FnOnce() -> R + Send + 'static,
     ) -> Background<R> {
         let (future, job) = self.background_job(work);
-        #[cfg(not(all(target_os = "wasi", feature = "ota")))]
         pool::global().submit(job);
-        // WASI preview 1 has no OS threads. Native services such as HTTP
-        // submit to the host pool separately. A local pure closure still
-        // completes with its ordinary Rust types in this instance.
-        #[cfg(all(target_os = "wasi", feature = "ota"))]
-        job();
         future
     }
 
@@ -394,6 +388,43 @@ pub(crate) fn run_in_background(job: impl FnOnce() + Send + 'static) {
     pool::global().submit(Box::new(job));
 }
 
+// Only the installed backend owns OS threads. Keep each closure in the
+// application heap and let the host move the interpreter to a worker.
+// Neither captures nor return values need a serialization contract.
+#[cfg(all(feature = "ota", target_os = "wasi"))]
+pub(crate) mod pool {
+    use std::{cell::RefCell, collections::VecDeque};
+    pub(super) type Job = Box<dyn FnOnce() + Send>;
+    thread_local! {
+        static JOBS: RefCell<VecDeque<Job>> = const { RefCell::new(VecDeque::new()) };
+    }
+    pub(super) struct Pool;
+
+    pub(super) fn global() -> Pool {
+        Pool
+    }
+
+    impl Pool {
+        pub(super) fn submit(&self, job: Job) {
+            JOBS.with_borrow_mut(|jobs| jobs.push_back(job));
+        }
+        pub(super) fn max(&self) -> usize {
+            1
+        }
+        pub(super) fn set_max(&self, _: usize) {}
+    }
+    pub(crate) fn pending() -> bool {
+        JOBS.with_borrow(|jobs| !jobs.is_empty())
+    }
+    pub(crate) fn run() {
+        let job = JOBS
+            .with_borrow_mut(VecDeque::pop_front)
+            .expect("pending background job");
+        job();
+    }
+}
+
+#[cfg(not(all(feature = "ota", target_os = "wasi")))]
 /// The bounded, elastic thread pool behind [`AsyncApp::background`].
 mod pool {
     use std::collections::VecDeque;

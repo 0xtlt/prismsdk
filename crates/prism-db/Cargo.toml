@@ -17,8 +17,17 @@ categories = ["database", "gui"]
 # The crate is `prismsdk-db` on crates.io; code still writes `prism_db`.
 name = "prism_db"
 
+[features]
+ota = ["dep:futures-util", "dep:serde", "dep:serde_json", "dep:sha2", "prism-core/ota"]
+
 [dependencies]
 prism-core.workspace = true
+serde = { version = "1", features = ["derive"], optional = true }
+serde_json = { workspace = true, optional = true }
+sha2 = { version = "0.10", optional = true }
+
+[target.'cfg(not(target_os = "wasi"))'.dependencies]
+futures-util = { version = "0.3", default-features = false, features = ["std"], optional = true }
 sqlx = { version = "0.9.1", default-features = false, features = ["sqlite-bundled", "runtime-tokio", "derive"] }
 # The SQLite that sqlx bundles: at least 3.54.0, which fixes CVE-2026-119375
 # (RUSTSEC-2026-0459, stale memory read through a crafted WAL file). sqlx

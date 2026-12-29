@@ -82,9 +82,19 @@ artifact on an installed build before making it available to users.
   by native resource paths must already be present in the installation.
 - The active update runs application Rust in a single interpreted instance
   per window. Native rendering and `cx.fetch` use the installed backend,
-  with network requests on the native worker pool. Guest `cx.background`
-  closures execute locally and take time on the same thread. Benchmark
-  intensive work and animation on target devices.
+  with concurrent requests on the native worker pool. `cx.background`
+  moves the interpreter to a worker while the closure runs. Private types
+  and captures stay intact. One window runs one such job at a time and
+  queues input until it returns. Use `cx.fetch` for concurrent HTTP.
+  Benchmark intensive work and animation on target devices.
+- For apps using `prism/db`, the installed release must first have opened
+  the named SQLite database with `Db::open`. A changed migration list or
+  unknown database causes fallback. `Db::run` supports bound data queries
+  through `prism::db::sqlx` (`query`, tuple `query_as`, `query_scalar`,
+  `fetch_one`, `fetch_optional`, `fetch_all`, `execute`). The native worker
+  enforces statement, function and result limits. Full SQLx, new schemas,
+  arbitrary paths, transactions and migrations need a native release.
+  Rollback cannot undo committed writes or network side effects.
 - The interpreter has a clock and randomness. It has no direct filesystem,
   raw sockets, process environment, OS threads or JIT. Use Prism's platform
   APIs. Native-only crates, FFI, direct filesystem access and APIs missing
@@ -93,8 +103,10 @@ artifact on an installed build before making it available to users.
 - The signed package limit is 16 MiB. A window gets 64 MiB of linear
   memory and a 4 MiB message limit. The current bridge snapshots local
   and cloud key-value stores at startup. The HTTP bridge bounds responses
-  to 768 KiB and buffers streamed responses. Device permissions and linked
-  native capabilities are those of the installed binary.
+  to 768 KiB and buffers streamed responses. A background job gets eight
+  synchronous service calls and at most two seconds of sleep. SQL results
+  are limited to 4,096 rows and 1 MiB per query. Device permissions and
+  linked native capabilities are those of the installed binary.
 
 Review [Apple's software requirements](https://developer.apple.com/app-store/review/guidelines/#software-requirements)
 and [Google Play's device and network abuse policy](https://support.google.com/googleplay/android-developer/answer/16559646?hl=en)

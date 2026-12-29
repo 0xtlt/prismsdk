@@ -21,6 +21,11 @@ struct State {
     limits: StoreLimits,
     origin: Instant,
     random_left: usize,
+    worker_calls: usize,
+    sleep_left: Duration,
+    local: bool,
+    #[cfg(feature = "db")]
+    database_root: Option<std::path::PathBuf>,
 }
 
 type Host<'a> = Caller<'a, State>;
@@ -64,9 +69,86 @@ fn random(mut caller: Host<'_>, start: u32, len: u32) -> u32 {
     FAULT
 }
 
+// std::thread::sleep in an application job is a single relative Preview 1
+// clock subscription. Never wait on a file descriptor or on the UI thread.
+fn poll_clock(mut caller: Host<'_>, input: u32, out: u32, count: u32, written: u32) -> u32 {
+    if caller.data().worker_calls == 0 || count != 1 {
+        return INVALID;
+    }
+    let Some(memory) = caller.get_export("memory").and_then(|e| e.into_memory()) else {
+        return FAULT;
+    };
+    let mut subscription = [0; 48];
+    if memory
+        .read(&caller, input as usize, &mut subscription)
+        .is_err()
+    {
+        return FAULT;
+    }
+    let id = u32::from_le_bytes(subscription[16..20].try_into().unwrap());
+    if subscription[8] != 0 || id > 1 || subscription[40..42] != [0, 0] {
+        return INVALID;
+    }
+    let delay = Duration::from_nanos(u64::from_le_bytes(subscription[24..32].try_into().unwrap()));
+    let Some(left) = caller.data().sleep_left.checked_sub(delay) else {
+        return INVALID;
+    };
+    caller.data_mut().sleep_left = left;
+    caller.data_mut().worker_calls -= 1;
+    std::thread::sleep(delay);
+    let mut event = [0; 32];
+    event[..8].copy_from_slice(&subscription[..8]);
+    write(&mut caller, out, &event) | write(&mut caller, written, &1u32.to_le_bytes())
+}
+
+// Only enabled by run_job on a native pool thread. Boot, preflight and
+// UI callbacks can never perform synchronous network or database I/O.
+fn worker(mut caller: Host<'_>, kind: u32, start: u32, len: u32, out: u32, capacity: u32) -> u32 {
+    if caller.data().worker_calls == 0 || len as usize > MAX_FRAME || capacity as usize > MAX_FRAME
+    {
+        return 0;
+    }
+    caller.data_mut().worker_calls -= 1;
+    let Some(memory) = caller.get_export("memory").and_then(|e| e.into_memory()) else {
+        return 0;
+    };
+    let Some(bytes) = memory
+        .data(&caller)
+        .get(start as usize..)
+        .and_then(|s| s.get(..len as usize))
+    else {
+        return 0;
+    };
+    let reply = match kind {
+        1 => {
+            let Ok(request) = serde_json::from_slice(bytes) else {
+                return 0;
+            };
+            let result = super::host::bounded_request(request, caller.data().local)
+                .and_then(prism_http::Request::send_blocking);
+            serde_json::to_vec(&result)
+        }
+        #[cfg(feature = "db")]
+        2 => {
+            let Some(root) = caller.data().database_root.as_deref() else {
+                return 0;
+            };
+            prism_db::update::execute(root, bytes)
+        }
+        _ => return 0,
+    };
+    let Ok(bytes) = reply else { return 0 };
+    if bytes.len() > capacity as usize || write(&mut caller, out, &bytes) != 0 {
+        return 0;
+    }
+    bytes.len() as u32
+}
+
 fn imports(engine: &Engine) -> Result<Linker<State>, wasmi::errors::LinkerError> {
     let mut linker = Linker::new(engine);
+    linker.func_wrap("prism_v1", "worker", worker)?;
     linker.func_wrap(WASI, "clock_time_get", clock)?;
+    linker.func_wrap(WASI, "poll_oneoff", poll_clock)?;
     linker.func_wrap(WASI, "random_get", random)?;
     for (count, read) in [
         ("environ_sizes_get", "environ_get"),
@@ -82,6 +164,14 @@ fn imports(engine: &Engine) -> Result<Linker<State>, wasmi::errors::LinkerError>
         linker.func_wrap(WASI, name, |_: u32, _: u32| BAD_FD)?;
     }
     linker.func_wrap(WASI, "fd_prestat_dir_name", |_: u32, _: u32, _: u32| BAD_FD)?;
+    linker.func_wrap(WASI, "path_create_directory", |_: u32, _: u32, _: u32| {
+        BAD_FD
+    })?;
+    linker.func_wrap(
+        WASI,
+        "path_filestat_get",
+        |_: u32, _: u32, _: u32, _: u32, _: u32| BAD_FD,
+    )?;
     for name in ["fd_read", "fd_write"] {
         linker.func_wrap(WASI, name, |_: u32, _: u32, _: u32, _: u32| BAD_FD)?;
     }
@@ -129,6 +219,11 @@ impl Instance {
                 origin: Instant::now(),
                 limits,
                 random_left: 65_536,
+                worker_calls: 0,
+                sleep_left: Duration::ZERO,
+                local: false,
+                #[cfg(feature = "db")]
+                database_root: None,
             },
         );
         store.limiter(|state| &mut state.limits);
@@ -157,6 +252,20 @@ impl Instance {
             call,
             buffer: vec![0; MAX_FRAME],
         })
+    }
+
+    #[cfg(feature = "db")]
+    pub fn set_database_root(&mut self, root: Option<&std::path::Path>) {
+        self.store.data_mut().database_root = root.map(ToOwned::to_owned);
+    }
+
+    pub fn run_job(&mut self, local: bool) -> Result<(), Error> {
+        self.store.data_mut().worker_calls = 8;
+        self.store.data_mut().sleep_left = Duration::from_secs(2);
+        self.store.data_mut().local = local;
+        let result = self.send::<()>(Command::Work);
+        self.store.data_mut().worker_calls = 0;
+        result
     }
 
     pub fn send<T: DeserializeOwned>(&mut self, command: Command) -> Result<T, Error> {

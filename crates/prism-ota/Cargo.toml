@@ -16,8 +16,10 @@ name = "prism_ota"
 
 [features]
 app = ["prism-core/ota", "prism-http/ota"]
+db = ["app", "dep:prism-db"]
 
 [dependencies]
+prism-db = { workspace = true, features = ["ota"], optional = true }
 prism-core = { workspace = true, optional = true }
 prism-http = { workspace = true, optional = true }
 serde = { version = "1", features = ["derive"] }

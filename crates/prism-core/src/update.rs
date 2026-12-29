@@ -9,6 +9,15 @@ use crate::*;
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
 
+#[cfg(target_os = "wasi")]
+pub fn work_pending() -> bool {
+    crate::task::pool::pending()
+}
+#[cfg(target_os = "wasi")]
+pub fn run_one_job() {
+    crate::task::pool::run()
+}
+
 #[derive(Serialize, Deserialize)]
 #[allow(clippy::large_enum_variant)]
 pub enum Event {
@@ -191,7 +200,9 @@ impl Runtime {
             frame.requests = std::mem::take(&mut session.frame.requests);
             session.frame = frame;
             self.app.update = Some(session);
-            task::poll_tasks(&mut self.app);
+            // Only drain host completions *before* a step. Polling here
+            // could consume the last wake and leave a completed HTTP
+            // reply in the driver's inbox until the next user action.
             result
         } else {
             // A failing event may already have initiated a side effect. Never
@@ -204,4 +215,74 @@ impl Runtime {
             }
         }
     }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn a_reply_ready_during_the_last_render_reaches_the_app_without_another_click() {
+    struct Immediate(std::rc::Rc<std::cell::Cell<bool>>);
+    impl Driver for Immediate {
+        fn step(&mut self, app: &mut App, event: Event) -> Option<Frame> {
+            let mut frame = Frame::default();
+            match event {
+                Event::Render => {
+                    let ready = self.0.clone();
+                    app.spawn(async move |_| ready.set(true));
+                }
+                Event::Poll if self.0.replace(false) => {
+                    frame.patches.push(Patch::SetText {
+                        id: 1,
+                        text: "Bienvenue".into(),
+                    });
+                }
+                _ => {}
+            }
+            Some(frame)
+        }
+        fn query(&self, _: Query) -> Answer {
+            Answer::default()
+        }
+        fn recover(&mut self, _: &mut App) -> Vec<Patch> {
+            unreachable!()
+        }
+    }
+    let init: AppInit = std::sync::Arc::new(|app| {
+        app.install_driver(Box::new(Immediate(Default::default())));
+    });
+    let mut runtime = Runtime::new(&init);
+    let patches = runtime.render_settled(Duration::from_secs(2));
+    assert!(matches!(patches.as_slice(), [Patch::SetText { text, .. }] if text == "Bienvenue"));
+    assert!(runtime.poll().is_empty());
+}
+
+// The host enables this port only when running a queued job on its worker.
+// Memory belongs to this instance. Never pass an application/host pointer.
+#[cfg(target_os = "wasi")]
+pub fn worker_call<T: serde::de::DeserializeOwned>(
+    kind: u32,
+    request: &impl Serialize,
+) -> Option<T> {
+    #[link(wasm_import_module = "prism_v1")]
+    unsafe extern "C" {
+        fn worker(kind: u32, input: *const u8, len: u32, output: *mut u8, capacity: u32) -> u32;
+    }
+    const MAX: usize = 4 * 1024 * 1024;
+    let input = serde_json::to_vec(request).ok()?;
+    if input.len() > MAX {
+        return None;
+    }
+    let mut output = vec![0; MAX];
+    // SAFETY: the installed SDK reads the immutable input and writes at
+    // most capacity bytes to the other allocation during this call. Neither
+    // pointer is retained. The host checks both ranges in linear memory.
+    let len = unsafe {
+        worker(
+            kind,
+            input.as_ptr(),
+            input.len() as u32,
+            output.as_mut_ptr(),
+            MAX as u32,
+        )
+    };
+    serde_json::from_slice(output.get(..len as usize)?).ok()
 }

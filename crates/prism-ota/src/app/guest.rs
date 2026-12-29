@@ -109,6 +109,11 @@ fn run(slot: &mut Option<Window>, command: Command, output: &mut Cursor<&mut [u8
             *slot = Some(Window::new(boot));
             Default::default()
         }
+        Command::Work => {
+            prism_core::update::run_one_job();
+            serde_json::to_writer(output, &()).unwrap();
+            return;
+        }
         Command::Query(query) => {
             let window = slot.as_mut().unwrap();
             serde_json::to_writer(output, &window.runtime.answer(query)).unwrap();
@@ -134,6 +139,11 @@ fn run(slot: &mut Option<Window>, command: Command, output: &mut Cursor<&mut [u8
     let window = slot.as_mut().unwrap();
     let result = Output {
         frame,
+        work_pending: prism_core::update::work_pending(),
+        #[cfg(feature = "db")]
+        databases: prism_db::update::guest::opened(),
+        #[cfg(not(feature = "db"))]
+        databases: Vec::new(),
         outgoing: prism_http::portable::take(),
         local: window.local.changed.take(),
         cloud: window.cloud.changed.take(),

@@ -296,6 +296,17 @@ impl Request {
     }
 
     /// Performs the request on the current thread.
+    #[cfg(all(feature = "ota", target_os = "wasi"))]
+    pub fn send_blocking(self) -> Result<Response, Error> {
+        prism_core::update::worker_call(1, &self).unwrap_or_else(|| {
+            Err(Error(
+                "blocking HTTP requires a Prism background job".into(),
+            ))
+        })
+    }
+
+    /// Performs the request on the current thread.
+    #[cfg(not(all(feature = "ota", target_os = "wasi")))]
     pub fn send_blocking(self) -> Result<Response, Error> {
         let mut body = Vec::new();
         let head = self.send_stream_blocking(|chunk, _| {

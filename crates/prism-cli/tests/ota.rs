@@ -13,6 +13,11 @@ use prism::prelude::*;
 mod account;
 mod sign_in;
 pub fn root(cx: &mut App) -> Entity<Router> {
+    let db = prism::db::Db::open(cx, "login.db", &[
+        "CREATE TABLE profiles (id INTEGER PRIMARY KEY, label TEXT NOT NULL);
+         INSERT INTO profiles (label) VALUES ('installed');",
+    ]).unwrap();
+    cx.set_global(db);
     Router::new()
         .route("/", |cx, _| cx.new_entity(|_| sign_in::Form::new()))
         .route("/account", |cx, _| cx.new_entity(|_| account::Account))
@@ -33,6 +38,20 @@ impl Form {
     async fn submit(cx: prism::AsyncApp, url: &str) {
         let response = cx.fetch(Request::get(url)).await.unwrap();
         if policy::accepted(response.status) {
+            // The closure and this private type stay in the application.
+            // The installed pool performs the job and the blocking request.
+            struct Profile(String);
+            let endpoint = url.replace("/login", "/profile");
+            let profile = cx.background(move || {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                Profile(Request::get(endpoint).send_blocking().unwrap().text())
+            }).await;
+            assert_eq!(profile.0, "ok");
+            let (label,): (String,) = prism::db::Db::of(&cx).run(&cx, |pool| async move {
+                prism::db::sqlx::query_as("SELECT label FROM profiles WHERE id = ?")
+                    .bind(1_i64).fetch_one(&pool).await.unwrap()
+            }).await;
+            assert_eq!(label, "installed");
             cx.update(|app| {
                 app.storage().set("signed-in", "yes");
                 app.navigate("/account");
@@ -155,7 +174,7 @@ fn same_source_signed_update() {
     let cargo = app.join("Cargo.toml");
     let manifest = fs::read_to_string(&cargo)
         .unwrap()
-        .replace("native = [\"prism/native\"]", "native = []");
+        .replace("native = [\"prism/native\"]", "native = [\"prism/db\"]");
     fs::write(&cargo, &manifest).unwrap();
     fs::copy(repo.join("Cargo.lock"), app.join("Cargo.lock")).unwrap();
     let source = app.join("src");
@@ -269,8 +288,10 @@ fn same_source_signed_update() {
             let server = scope.spawn(|| {
                 let paths: &[&str] = if mode == "trap" {
                     &["latest"]
-                } else {
+                } else if mode == "native" {
                     &["latest", "login"]
+                } else {
+                    &["latest", "login", "profile"]
                 };
                 for path in paths {
                     let deadline = std::time::Instant::now() + Duration::from_secs(25);
@@ -330,6 +351,12 @@ fn same_source_signed_update() {
     check(&trial, "fixed");
     check(&trial, "trap");
     check(&trial, "fixed"); // No reactivation of the retired revision.
+    // A package requesting a different schema is rejected before the app
+    // can render or change the database installed by the native binary.
+    fs::write(source.join("lib.rs"), APP.replace("installed", "different")).unwrap();
+    let incompatible = build("3");
+    check(&incompatible, "fixed");
+    check(&incompatible, "fixed");
     drop(listener);
     run("offline");
 }

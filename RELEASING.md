@@ -108,7 +108,7 @@ the table is the same order for publishing crate by crate.
 | 13 | `prismsdk-linux` | core, native, push |
 | 14 | `prismsdk-android` | core, native, push |
 | 15 | `prismsdk-windows` | core, native, http, build (build script) |
-| 16 | `prismsdk-ota` | core, http |
+| 16 | `prismsdk-ota` | core, http, db (optional) |
 | 17 | `prismsdk` | core, ui, http, ota, web, db and the six backends |
 | 18 | `prismsdk-cli` | apple-build, build, ota |
 | 19 | `prismsdk-island` | – (islands' WASM side; built for `wasm32-unknown-unknown`) |

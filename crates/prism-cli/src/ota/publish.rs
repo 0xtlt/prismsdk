@@ -140,7 +140,7 @@ pub(super) fn package(p: &Project, key_path: &Path, revision: u64) -> Result<Pat
     }
     let out = p.platform_out_dir("ota").join(&p.package);
     fs::create_dir_all(&out).map_err(|e| e.to_string())?;
-    let wasm = compile(p, &plan.feature)?;
+    let wasm = compile(p, &plan.feature, &out.join("cargo"))?;
     let packet = plan
         .config
         .package(revision, &wasm, |m| {
@@ -156,22 +156,27 @@ pub(super) fn package(p: &Project, key_path: &Path, revision: u64) -> Result<Pat
 
 // Use Cargo's real target, including path dependencies, modules, generated
 // strings and build scripts. The CLI never parses the application's sources.
-fn compile(p: &Project, feature: &str) -> Result<Vec<u8>, String> {
+fn compile(p: &Project, feature: &str, target: &Path) -> Result<Vec<u8>, String> {
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let mut cmd = Command::new(cargo);
     p.apply_compile_env(&mut cmd);
+    let mut features = p.permission_features();
+    features.push(feature.into());
+    // Keep independently built flavors apart through signing, including
+    // when CI builds both with the same CARGO_TARGET_DIR.
     let status = cmd
         .current_dir(&p.root)
         .env_remove("PRISM_OTA_CONFIG")
+        .args(["rustc", "--target-dir"])
+        .arg(target)
         .args([
-            "rustc",
             "--release",
             "--package",
             &p.package,
             "--bin",
             &p.package,
             "--features",
-            feature,
+            &features.join(","),
             "--target",
             "wasm32-wasip1",
             "--",
@@ -187,8 +192,7 @@ fn compile(p: &Project, feature: &str) -> Result<Vec<u8>, String> {
     if !status.success() {
         return Err("could not compile the app for wasm32-wasip1. Check that the Rust target is installed and that dependencies support it. No update was published.".into());
     }
-    let path = p
-        .target_dir
+    let path = target
         .join("wasm32-wasip1/release")
         .join(format!("{}.wasm", p.package));
     fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))

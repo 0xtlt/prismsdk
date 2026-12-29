@@ -52,11 +52,15 @@ enum Command {
         reply: Option<Reply>,
     },
     Query(Query),
+    Work,
 }
 
 #[derive(Default, Serialize, Deserialize)]
 struct Output {
     frame: Frame,
+    work_pending: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    databases: Vec<String>,
     outgoing: Vec<(u64, Request)>,
     local: Changes,
     cloud: Changes,

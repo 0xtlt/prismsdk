@@ -1008,6 +1008,9 @@ impl Runtime {
     pub fn next_timer(&self) -> Option<std::time::Instant> {
         #[cfg(all(feature = "ota", not(target_arch = "wasm32")))]
         if let Some(session) = &self.app.update {
+            if self.app.executor.has_ready() {
+                return Some(std::time::Instant::now());
+            }
             return self
                 .app
                 .executor
@@ -1031,6 +1034,10 @@ impl Runtime {
     /// Whether `background` work (HTTP, database, files) is running on
     /// other threads: backends that cannot be woken directly poll meanwhile.
     pub fn has_background_work(&self) -> bool {
+        #[cfg(all(feature = "ota", not(target_arch = "wasm32")))]
+        if self.app.update.is_some() && self.app.executor.has_ready() {
+            return true;
+        }
         self.app.executor.has_background_work()
     }
 
