@@ -103,6 +103,7 @@ impl Source<'_> {
                     self.function(
                         &scope,
                         module,
+                        items,
                         Function {
                             sig: &f.sig,
                             attrs: &f.attrs,
@@ -133,6 +134,7 @@ impl Source<'_> {
                             self.function(
                                 &scope,
                                 module,
+                                items,
                                 Function {
                                     sig: &f.sig,
                                     attrs: &f.attrs,
@@ -149,7 +151,7 @@ impl Source<'_> {
         }
     }
 
-    fn function(&mut self, scope: &Scope, module: &str, f: Function<'_>) {
+    fn function(&mut self, scope: &Scope, module: &str, items: &[Item], f: Function<'_>) {
         let Some(reason) = scope.detect(f.body) else {
             return;
         };
@@ -162,7 +164,7 @@ impl Source<'_> {
             None => name.to_string(),
         }
         .replace("r#", "");
-        let wire = match Wire::new(f.sig, owner, record) {
+        let wire = match Wire::new(f.sig, owner, record, items) {
             Ok(wire) => wire,
             Err(error) => {
                 let message = format!(
@@ -184,7 +186,8 @@ impl Source<'_> {
         let shape = record
             .filter(|_| sig.receiver().is_some())
             .map(|r| &r.fields);
-        let tokens = quote!(#reason #shape #sig #body);
+        let fields = &wire.shapes;
+        let tokens = quote!(#reason #shape #fields #sig #body);
         let digest = fingerprint(self.relative, module, &label, tokens);
         let id = format!("{label}/{digest}");
         self.changes.methods.push(id.clone());

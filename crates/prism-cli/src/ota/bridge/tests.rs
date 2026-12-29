@@ -96,6 +96,29 @@ fn compile_time_resources_stay_relative_to_the_original_file() {
 }
 
 #[test]
+fn private_record_fields_contribute_to_the_binding_without_derives() {
+    let text = r#"
+        struct Query(String);
+        struct Answer { value: u32 }
+        fn lookup(query: &Query) -> Result<Answer, String> {
+            Ok(Answer { value: cpu::lookup(&query.0) })
+        }
+    "#;
+    let (host, ids, issues) = generated(text, false);
+    assert_eq!(ids.len(), 1);
+    assert!(issues.is_empty());
+    let (guest, imports, _) = generated(text, true);
+    assert_eq!(ids, imports);
+    assert!(!host.contains("derive") && !guest.contains("derive"));
+    for changed in [
+        text.replace("String);", "u32);"),
+        text.replace("u32", "u64"),
+    ] {
+        assert_ne!(ids, generated(&changed, true).1);
+    }
+}
+
+#[test]
 fn respect_an_explicit_portable_implementation() {
     let source = r#"
         #[cfg(not(target_arch = "wasm32"))]

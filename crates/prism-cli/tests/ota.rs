@@ -303,9 +303,16 @@ pub fn prefix() -> &'static str { "installed" }
         source.join("sign_in/device.rs"),
         r#"
 use platform_impl as sdk;
+struct Query(String);
+struct Answer { label: String, ready: bool }
 pub(super) fn label(value: &str) -> Result<String, String> {
+    let answer = native_label(&Query(value.to_owned()))?;
+    assert!(answer.ready);
+    Ok(answer.label)
+}
+fn native_label(query: &Query) -> Result<Answer, String> {
     let separator = include_str!("delimiter.txt");
-    Ok(format!("{}{separator}{value}", sdk::prefix()))
+    Ok(Answer { label: format!("{}{separator}{}", sdk::prefix(), query.0), ready: true })
 }
 "#,
     )

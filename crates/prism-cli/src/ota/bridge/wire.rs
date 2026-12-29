@@ -1,7 +1,9 @@
 //! Both sides use a tuple of ordinary values, never a copy of the Rust
 //! object representation. A receiver is flattened into its declared fields.
+mod record;
 use proc_macro2::{Ident, TokenStream};
 use quote::{format_ident, quote};
+use record::Record;
 use syn::{Fields, FnArg, ItemStruct, Pat, ReturnType, Signature, Type};
 
 fn value(ty: &Type) -> bool {
@@ -60,6 +62,9 @@ pub(super) struct Wire {
     target: TokenStream,
     call: Vec<TokenStream>,
     result: TokenStream,
+    pack: TokenStream,
+    unpack: TokenStream,
+    pub shapes: TokenStream,
 }
 
 impl Wire {
@@ -112,6 +117,7 @@ impl Wire {
         sig: &Signature,
         owner: Option<&Ident>,
         record: Option<&ItemStruct>,
+        items: &[syn::Item],
     ) -> Result<Self, &'static str> {
         if sig.asyncness.is_some()
             || sig.unsafety.is_some()
@@ -123,10 +129,20 @@ impl Wire {
             return Err("requires a safe synchronous non-generic Rust signature");
         }
         let name = &sig.ident;
+        let mut shapes = TokenStream::new();
+        let mut pack = quote!(__prism_result);
+        let mut unpack = quote!(__prism_result);
         let result = match &sig.output {
             ReturnType::Default => quote!(()),
             ReturnType::Type(_, ty) if value(ty) => quote!(#ty),
-            _ => return Err("return value cannot cross the native boundary"),
+            ReturnType::Type(_, ty) => {
+                let record = Record::find(ty, items, owner)
+                    .ok_or("return value cannot cross the native boundary")?;
+                shapes.extend(record.shape());
+                pack = record.pack(pack);
+                unpack = record.unpack(unpack);
+                record.ty()
+            }
         };
         let mut wire = Self {
             request: vec![],
@@ -136,6 +152,9 @@ impl Wire {
             setup: TokenStream::new(),
             call: vec![],
             result,
+            pack,
+            unpack,
+            shapes,
             target: if let Some(owner) = owner {
                 quote!(#owner::#name)
             } else {
@@ -163,6 +182,18 @@ impl Wire {
                         return Err("conditional or destructured input");
                     }
                     let ty = &*p.ty;
+                    let (base, borrowed) = match ty {
+                        Type::Reference(r) if r.mutability.is_none() => (&*r.elem, true),
+                        _ => (ty, false),
+                    };
+                    if let Some(record) = Record::find(base, items, owner) {
+                        wire.shapes.extend(record.shape());
+                        let var = wire.push(record.pack(quote!(#ident)), record.ty());
+                        let object = record.unpack(quote!(#var));
+                        wire.call
+                            .push(if borrowed { quote!(&#object) } else { object });
+                        continue;
+                    }
                     let arg = match ty {
                         Type::Reference(r) if r.mutability.is_none() => {
                             let owned = match &*r.elem {
@@ -202,6 +233,7 @@ impl Wire {
             setup,
             target,
             call,
+            pack,
             ..
         } = self;
         let updates = self.writes.iter().map(|(_, v, _)| v);
@@ -214,7 +246,7 @@ impl Wire {
                             ::#sdk::ota::app::native::decode(__prism_request)?;
                         #setup
                         let __prism_result = #target(#(#call),*);
-                        ::#sdk::ota::app::native::encode(&(__prism_result, (#(#updates,)*)))
+                        ::#sdk::ota::app::native::encode(&(#pack, (#(#updates,)*)))
                     },
                 }
             }
@@ -223,7 +255,10 @@ impl Wire {
 
     pub fn guest(&self, sdk: &Ident, id: &str) -> TokenStream {
         let Self {
-            request, result, ..
+            request,
+            result,
+            unpack,
+            ..
         } = self;
         let types = self.writes.iter().map(|(_, _, ty)| ty);
         let updates = self.writes.iter().enumerate().map(|(i, (dst, _, _))| {
@@ -234,7 +269,7 @@ impl Wire {
             let (__prism_result, __prism_updates) : (#result, (#(#types,)*)) =
                 ::#sdk::ota::__prism_native_call!(#id, (#(#request,)*));
             #(#updates)*
-            __prism_result
+            #unpack
         }}
     }
 }

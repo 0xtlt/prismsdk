@@ -7,9 +7,10 @@ Rust modules together. Keep the existing Cargo project and
 Application types need no extra traits or annotations.
 
 To try it before setup, run `prism ota check` in the app directory. This
-optional check compiles the app, includes its assets and runs the first
-render in the interpreter. It also works in CI without a signing key and
-leaves `Prism.toml` untouched. Install the `wasm32-wasip1` Rust target
+optional check compiles the app, includes its assets and attempts the first
+render in the interpreter. If startup calls an installed method, the CLI
+reports that first render needs a device. The check works in CI without
+a signing key and leaves `Prism.toml` untouched. Install the `wasm32-wasip1` Rust target
 once on machines that check or package fixes (`mise install` in new
 projects or `rustup target add wasm32-wasip1`).
 
@@ -45,8 +46,8 @@ in the form and edit the next screen. Test the changes as usual.
 prism ota build --revision 1 --key ../release.der
 ```
 
-The CLI asks Cargo to build the actual application binary, verifies that
-the interpreter can start it and prints the path to one signed `.prism`
+The CLI asks Cargo to build the actual application binary, checks the
+portable entry point and prints the path to one signed `.prism`
 file. Serve those bytes at the configured HTTPS URL with status 200.
 Return 204 when there is no update. With an HTTP `ETag`, Prism can send
 `If-None-Match` on later checks and accept 304 without downloading the
@@ -59,6 +60,68 @@ URL per release and flavor. Increase the revision for each published fix,
 including a revert. To retire updates incorporated into a new native build
 of the same version, set `[updates] native_revision` to the last included
 revision. Set `enabled = false` to disable updates in a new build.
+
+## Calling installed Rust methods
+
+An update can change a caller while keeping work that needs the OS in
+the installed app. Suppose the shipped version calls `counter.advance(1)`.
+The method in another module creates an OS thread.
+
+```rust
+struct Counter { count: u32 }
+
+impl Counter {
+    fn advance(&mut self, step: u32) -> u32 {
+        let current = self.count;
+        self.count = std::thread::spawn(move || current + step).join().unwrap();
+        self.count
+    }
+}
+```
+
+Change the button label and call `counter.advance(7)` in the update. Keep
+`advance` unchanged. The updated caller sends the count and step to the
+installed method and receives the return value and the new count. The
+thread runs native Rust. The caller waits for the method to finish, just
+as it does in the original app. Keep expensive work off the UI thread.
+
+The CLI detects eligible methods when building the native app and when
+packaging a fix. It generates Rust under Cargo's target directory and
+uses a workspace compiler wrapper for the application's own sources.
+There is no new file to maintain or attribute to put on a method.
+
+- Detection covers direct uses of thread operations such as
+  `std::thread::spawn`, `scope` and `Builder`, CPU-specific intrinsics and
+  dependencies declared for recognized native Cargo targets, including
+  `cfg(not(target_arch = "wasm32"))`. A dependency declared unconditionally
+  must still compile for WASI. Detection uses Rust syntax and common import
+  aliases. Macro-generated items, trait methods, arbitrary FFI and all
+  indirect calls cannot be inferred reliably.
+- The boundary supports ordinary synchronous functions and inherent methods
+  with concrete value types. Examples include numbers, strings, borrowed
+  text and slices, vectors, options, results and plain receiver fields.
+  Simple structs declared in the same module can be arguments, receivers
+  and results, including `Result<Profile, String>`. The CLI transfers their
+  fields without adding traits to application types. Native handles,
+  entity references and arbitrary closures cannot cross this boundary.
+  A portable async handler can call a supported synchronous method.
+- Each method import identifies its source location, signature, receiver
+  fields and implementation. Moving or editing that implementation can
+  require a native release. A helper called by native code also runs its
+  installed version. The identifier cannot detect every change to a helper,
+  a linked library or a build setting. Build fixes from the release branch.
+- The CLI checks required methods against the local native build record
+  under the OTA output directory when available. It prefers a distribution
+  build over a development run. A clean publishing machine can lack this
+  record. The device always verifies its own linked methods before starting
+  the update. A missing or mismatched method triggers fallback.
+
+Treat every registered operation, even a private method, as callable by
+a signed update. Review the methods printed during the native build and
+validate their inputs. Native code runs with the app's permissions and
+is outside the interpreter's execution budget. Calls are synchronous
+and limited to 32 per event or background job and 256 KiB in each
+direction per call. Native side effects persist through rollback.
 
 ## What happens on a device
 
@@ -143,9 +206,10 @@ in the regular store release.
    revision in a separate channel and verify that the previous app returns.
 
 In the Prism workspace, `mise run test-ota` automates a multi-file login
-repair against an installed executable and a loopback server. It also
-checks a new picture, signatures, stale revisions, incompatible schemas
-and recovery.
+repair against an installed executable and a loopback server. It covers
+a private method that launches a thread, a target-specific dependency,
+an image added after installation, signatures, incompatible methods and
+schemas, stale revisions and recovery.
 
 For isolated computations with an explicit input and output contract,
 see the separate [custom handler API](ota-handlers.md). Project-level
