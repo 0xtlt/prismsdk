@@ -19,7 +19,7 @@ pub fn root(cx: &mut App) -> Entity<Router> {
     ]).unwrap();
     cx.set_global(db);
     Router::new()
-        .route("/", |cx, _| cx.new_entity(|_| sign_in::Form::new()))
+        .route("/", |cx, _| cx.new_entity(|cx| sign_in::Form::new(cx)))
         .route("/account", |cx, _| cx.new_entity(|_| account::Account))
         .build(cx)
 }
@@ -34,7 +34,10 @@ use prism::http::{Fetch, Request};
 mod policy;
 pub struct Form { taps: u32 }
 impl Form {
-    pub fn new() -> Self { Self { taps: 0 } }
+    pub fn new(cx: &mut App) -> Self {
+        let taps = cx.storage().get("taps").and_then(|v| v.parse().ok()).unwrap_or(99);
+        Self { taps }
+    }
     async fn submit(cx: prism::AsyncApp, url: &str) {
         let response = cx.fetch(Request::get(url)).await.unwrap();
         if policy::accepted(response.status) {
@@ -53,7 +56,12 @@ impl Form {
             }).await;
             assert_eq!(label, "installed");
             cx.update(|app| {
+                assert_eq!(app.cloud_storage().get("locale").as_deref(), Some("fr"));
+                assert!(app.storage().keys().iter().any(|k| k == "taps"));
+                app.storage().remove("taps");
+                assert_eq!(app.storage().get("taps"), None);
                 app.storage().set("signed-in", "yes");
+                assert_eq!(app.storage().get("signed-in").as_deref(), Some("yes"));
                 app.navigate("/account");
             });
         }
@@ -85,13 +93,21 @@ impl Render for Account {
 // package is built from the unmodified main() created by prism new.
 const TEST_BACKEND: &str = r#"
 fn main() {
-    use prism::{Patch, Runtime, RuntimeOptions, UiEvent};
+    use prism::{MemoryStorage, Patch, Runtime, RuntimeOptions, Storage, UiEvent};
     let Ok(mode) = std::env::var("TEST_MODE") else { return };
     let init = prism::ota::app::wrap(std::sync::Arc::new(|cx| {
         let root = ota_login::root(cx);
         cx.set_root(root);
     }));
+    let mut local = MemoryStorage::default();
+    local.set("taps", "0");
+    // Unrelated data larger than the maximum frame must not prevent boot.
+    local.set("unrelated", &"x".repeat(5 * 1024 * 1024));
+    let mut cloud = MemoryStorage::default();
+    cloud.set("locale", "fr");
     let mut rt = Runtime::with_options(&init, RuntimeOptions {
+        storage: Some(Box::new(local)),
+        cloud_storage: Some(Box::new(cloud)),
         data_dir: Some(std::env::current_dir().unwrap().join("data")),
         viewport: Some((390., 844.)),
         platform: Some(prism::Platform::Ios),
@@ -113,6 +129,8 @@ fn main() {
     if mode == "trap" {
         assert!(text_is(&patches, "Bonjour 0"), "restore previous without replaying click");
         assert_eq!(rt.app.storage().get("partial"), None);
+        assert_ne!(rt.node_named("count"), Some(count));
+        assert!(!text_is(&rt.dispatch(UiEvent::Click(count)), "Bonjour 2"));
         return;
     }
     let next = if mode == "native" { "Sign in 1" } else { "Bonjour 2" };
@@ -129,6 +147,7 @@ fn main() {
         assert!(text_is(&patches, "Bienvenue"));
         assert!(rt.node_named("account").is_some());
         assert_eq!(rt.app.storage().get("signed-in").as_deref(), Some("yes"));
+        assert_eq!(rt.app.storage().get("taps"), None);
     }
 }
 "#;
@@ -317,15 +336,34 @@ fn same_source_signed_update() {
                         lines.next().unwrap().unwrap(),
                         format!("GET /{path} HTTP/1.1")
                     );
+                    let mut conditional = None;
                     for line in lines {
-                        if line.unwrap().is_empty() {
+                        let header = line.unwrap();
+                        if header.is_empty() {
                             break;
                         }
+                        if let Some((name, value)) = header.split_once(':')
+                            && name.eq_ignore_ascii_case("if-none-match")
+                        {
+                            conditional = Some(value.trim().to_owned());
+                        }
+                    }
+                    use base64::{Engine as _, engine::general_purpose::STANDARD};
+                    let tag = format!("\"{}\"", STANDARD.encode(&packet[..128]));
+                    if *path == "latest" {
+                        // The damaged first download must not cache its tag.
+                        assert_eq!(conditional.is_some(), mode != "native");
+                        if conditional.as_ref() == Some(&tag) {
+                            write!(client, "HTTP/1.1 304 Not Modified\r\nConnection: close\r\n\r\n").unwrap();
+                            continue;
+                        }
+                    } else {
+                        assert!(conditional.is_none());
                     }
                     let data = if *path == "latest" { packet } else { b"ok" };
                     write!(
                         client,
-                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nETag: {tag}\r\nConnection: close\r\n\r\n",
                         data.len()
                     )
                     .unwrap();

@@ -17,15 +17,62 @@ const BAD_FD: u32 = 8;
 const FAULT: u32 = 21;
 const INVALID: u32 = 28;
 
+// A synchronous, read-only borrow for one UI call. The VM also travels to
+// worker threads, so its persistent state must never hold a window pointer.
+scoped_tls::scoped_thread_local!(static WINDOW: prism_core::App);
+
 struct State {
     limits: StoreLimits,
     origin: Instant,
     random_left: usize,
     worker_calls: usize,
     sleep_left: Duration,
+    reads_left: usize,
+    bytes_left: usize,
     local: bool,
     #[cfg(feature = "db")]
     database_root: Option<std::path::PathBuf>,
+}
+
+// Selector bits: 0 = local, 1 = cloud, 2 = list keys instead of get.
+fn storage(mut caller: Host<'_>, selector: u32, key: u32, len: u32, out: u32) -> u32 {
+    if !WINDOW.is_set() || caller.data().reads_left == 0 || selector > 3 || len as usize > MAX_FRAME
+    {
+        return 0;
+    }
+    caller.data_mut().reads_left -= 1;
+    let Some(memory) = caller.get_export("memory").and_then(|e| e.into_memory()) else {
+        return 0;
+    };
+    let Some(key) = memory
+        .data(&caller)
+        .get(key as usize..)
+        .and_then(|s| s.get(..len as usize))
+        .and_then(|s| std::str::from_utf8(s).ok())
+    else {
+        return 0;
+    };
+    let bytes = WINDOW.with(|app| {
+        let reader = app.update_storage(selector & 1 != 0);
+        if selector & 2 != 0 {
+            serde_json::to_vec(&reader.keys()).ok()
+        } else {
+            let value = reader.get(key);
+            if value.as_ref().is_some_and(|s| s.len() > MAX_FRAME) {
+                return None;
+            }
+            serde_json::to_vec(&value).ok()
+        }
+    });
+    let Some(bytes) = bytes else { return 0 };
+    let Some(left) = caller.data().bytes_left.checked_sub(bytes.len()) else {
+        return 0;
+    };
+    if bytes.len() > MAX_FRAME || write(&mut caller, out, &bytes) != 0 {
+        return 0;
+    }
+    caller.data_mut().bytes_left = left;
+    bytes.len() as u32
 }
 
 type Host<'a> = Caller<'a, State>;
@@ -147,6 +194,7 @@ fn worker(mut caller: Host<'_>, kind: u32, start: u32, len: u32, out: u32, capac
 fn imports(engine: &Engine) -> Result<Linker<State>, wasmi::errors::LinkerError> {
     let mut linker = Linker::new(engine);
     linker.func_wrap("prism_v1", "worker", worker)?;
+    linker.func_wrap("prism_v1", "storage", storage)?;
     linker.func_wrap(WASI, "clock_time_get", clock)?;
     linker.func_wrap(WASI, "poll_oneoff", poll_clock)?;
     linker.func_wrap(WASI, "random_get", random)?;
@@ -221,6 +269,8 @@ impl Instance {
                 random_left: 65_536,
                 worker_calls: 0,
                 sleep_left: Duration::ZERO,
+                reads_left: 0,
+                bytes_left: 0,
                 local: false,
                 #[cfg(feature = "db")]
                 database_root: None,
@@ -265,6 +315,18 @@ impl Instance {
         self.store.data_mut().local = local;
         let result = self.send::<()>(Command::Work);
         self.store.data_mut().worker_calls = 0;
+        result
+    }
+
+    pub fn present(
+        &mut self,
+        app: &prism_core::App,
+        command: Command,
+    ) -> Result<super::Output, Error> {
+        self.store.data_mut().reads_left = 4096;
+        self.store.data_mut().bytes_left = MAX_FRAME * 4;
+        let result = WINDOW.set(app, || self.send(command));
+        self.store.data_mut().reads_left = 0;
         result
     }
 

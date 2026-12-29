@@ -21,6 +21,20 @@ struct Journal {
     pending: Option<u64>,
     current: Option<u64>,
     previous: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    etag: Option<String>,
+}
+
+// Never persist or replay arbitrary header contents. Accept a single HTTP
+// entity tag, including weak validators returned by static file servers.
+fn validator(tag: &str) -> Option<&str> {
+    let value = tag.strip_prefix("W/").unwrap_or(tag);
+    let inner = value.strip_prefix('"')?.strip_suffix('"')?;
+    (tag.len() <= 512
+        && inner
+            .bytes()
+            .all(|b| b == b'!' || (b'#'..=b'~').contains(&b)))
+    .then_some(tag)
 }
 
 struct Locked<'a> {
@@ -80,19 +94,29 @@ impl Cache {
         if !allowed_endpoint(&self.config.url) {
             return Err(Error::Download);
         }
-        let response = Request::get(&self.config.url)
+        let mut request = Request::get(&self.config.url)
             .redirects(Redirects::None)
-            .max_body(MAX_APP as u64)
-            .send_blocking()
-            .map_err(|_| Error::Download)?;
+            .max_body(MAX_APP as u64);
+        // The lock is released before doing any network I/O.
+        if let Ok(locked) = self.lock()
+            && let Some(tag) = locked.journal.etag.as_deref().and_then(validator)
+        {
+            request = request.header("If-None-Match", tag);
+        }
+        let response = request.send_blocking().map_err(|_| Error::Download)?;
         match response.status {
-            200 => self.stage(&response.body),
+            200 => self.stage_response(&response.body, response.header("etag")),
             204 | 304 => Ok(()),
             _ => Err(Error::Download),
         }
     }
 
-    pub(super) fn stage(&self, packet: &[u8]) -> Result<(), Error> {
+    #[cfg(test)]
+    fn stage(&self, packet: &[u8]) -> Result<(), Error> {
+        self.stage_response(packet, None)
+    }
+
+    fn stage_response(&self, packet: &[u8], etag: Option<&str>) -> Result<(), Error> {
         let (revision, _) = self.config.policy().open(packet)?;
         let mut locked = self.lock()?;
         if revision <= locked.journal.highest {
@@ -101,6 +125,8 @@ impl Cache {
         locked.replace(&self.image(revision), packet)?;
         let obsolete = locked.journal.pending.replace(revision);
         locked.journal.highest = revision;
+        // A bad signature or interrupted download never suppresses retries.
+        locked.journal.etag = etag.and_then(validator).map(str::to_owned);
         locked.commit()?;
         if let Some(old) = obsolete {
             let _ = fs::remove_file(self.image(old));
@@ -141,13 +167,32 @@ impl Cache {
         if state.highest < revision {
             return Err(Error::Stale);
         }
-        let obsolete = state.previous.take();
         state.previous = state.current.replace(revision);
         locked.commit()?;
-        if let Some(old) = obsolete {
-            let _ = fs::remove_file(self.image(old));
-        }
+        // A process death during a trial can leave an image without a
+        // journal reference. Only prune older images after a successful
+        // replacement. Another window may already be trying a newer one.
+        self.prune(revision, &locked.journal);
         Ok(())
+    }
+
+    fn prune(&self, confirmed: u64, state: &Journal) {
+        let Ok(entries) = fs::read_dir(&self.dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            if let Some(old) = name
+                .to_str()
+                .and_then(|n| n.strip_suffix(".prism"))
+                .and_then(|n| n.parse::<u64>().ok())
+                && old < confirmed
+                && ![state.current, state.previous, state.pending].contains(&Some(old))
+                && entry.path() == self.image(old)
+            {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
     }
 
     pub fn reject(&self, revision: u64) -> Result<(), Error> {
@@ -234,6 +279,7 @@ mod tests {
         assert_eq!(cache.candidates().unwrap(), [5, 2]);
         cache.confirm(5).unwrap();
         assert_eq!(cache.candidates().unwrap(), [5, 2]);
+        assert!(!cache.image(1).exists() && !cache.image(4).exists());
         cache.reject(5).unwrap();
         assert_eq!(cache.candidates().unwrap(), [2]);
         assert_eq!(cache.stage(&signed(5)), Err(Error::Stale));
@@ -249,6 +295,30 @@ mod tests {
         assert_eq!(retired.load(2), Err(Error::Stale));
         retired.stage(&signed(6)).unwrap();
         assert_eq!(retired.candidates().unwrap(), [6]);
+    }
+
+    #[test]
+    fn validators_only_follow_authenticated_images() {
+        let dir = tempfile::tempdir().unwrap();
+        let (config, key) = publisher();
+        let cache = Cache::new(dir.path(), config.clone());
+        let tag = Some("W/\"first\"");
+        cache.stage_response(&sign(&config, &key, 1), tag).unwrap();
+        let mut bad = sign(&config, &key, 2);
+        *bad.last_mut().unwrap() ^= 1;
+        assert_eq!(
+            cache.stage_response(&bad, Some("\"second\"")),
+            Err(Error::Signature)
+        );
+        assert_eq!(cache.lock().unwrap().journal.etag.as_deref(), tag);
+        let next = sign(&config, &key, 2);
+        cache
+            .stage_response(&next, Some("\"invalid\r\nheader\""))
+            .unwrap();
+        assert_eq!(cache.lock().unwrap().journal.etag, None);
+        for invalid in ["*", "abc", "\"\"\r\n", "\"first\", \"second\""] {
+            assert_eq!(validator(invalid), None);
+        }
     }
 
     #[test]

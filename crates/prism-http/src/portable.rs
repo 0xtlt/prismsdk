@@ -41,3 +41,25 @@ pub fn deliver(id: u64, reply: Reply) {
         finish(reply);
     }
 }
+
+// Requests are already bounded at the installed host. Keep the stream
+// callbacks and their captures local to the application, as for fetch().
+pub(super) fn stream(
+    result: Reply,
+    mut on_chunk: impl FnMut(&[u8], super::Progress) -> bool,
+) -> Result<super::ResponseHead, Error> {
+    let Response {
+        status,
+        headers,
+        body,
+    } = result?;
+    let total = Some(body.len() as u64);
+    let mut received = 0;
+    for chunk in body.chunks(64 * 1024) {
+        received += chunk.len() as u64;
+        if !on_chunk(chunk, super::Progress { received, total }) {
+            return Err(Error("stopped".into()));
+        }
+    }
+    Ok(super::ResponseHead { status, headers })
+}

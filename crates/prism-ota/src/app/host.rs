@@ -1,9 +1,9 @@
 use super::cache::Cache;
 use super::interpreter::Instance;
-use super::{Boot, Changes, Command, MAX_FRAME, Output, Reply, Values};
+use super::{Boot, Changes, Command, Reply};
 use crate::{Error, allowed_endpoint, package::Policy};
 use prism_core::update::{Answer, Driver, Event, Frame, Query};
-use prism_core::{App, AppInit, Environment, NodeId, Patch, Storage};
+use prism_core::{App, AppInit, Environment, NodeId, Patch, PlatformRequest, Storage};
 use prism_http::{Fetch, Request};
 use ring::digest;
 use serde::{Deserialize, Serialize};
@@ -62,13 +62,16 @@ impl Config {
         // Smoke-test the actual entry point and the first paint. No network,
         // device or disk effects of the application are dispatched here.
         let mut vm = Instance::load(wasm)?;
-        vm.send::<Output>(Command::Boot(boot(&mut App::new())?))?;
-        let first = vm.send::<Output>(Command::Event {
-            event: Event::Render,
-            environment: None,
-            cloud: Changes::default(),
-            reply: None,
-        })?;
+        let app = App::new();
+        vm.present(&app, Command::Boot(boot(&app)))?;
+        let first = vm.present(
+            &app,
+            Command::Event {
+                event: Event::Render,
+                environment: None,
+                reply: None,
+            },
+        )?;
         if !first
             .frame
             .patches
@@ -105,18 +108,17 @@ pub fn wrap(native: AppInit) -> AppInit {
     })
 }
 
-fn boot(app: &mut App) -> Result<Boot, Error> {
-    Ok(Boot {
+fn boot(app: &App) -> Boot {
+    Boot {
         sdk: env!("CARGO_PKG_VERSION").into(),
+        after: app.update_id_floor(),
         path: app.initial_path().into(),
         platform: app.platform(),
         capabilities: app.capabilities(),
         viewport: app.window_size(),
         environment: app.environment().clone(),
         device_info: app.device_info(),
-        local: snapshot(app.storage())?,
-        cloud: snapshot(app.cloud_storage())?,
-    })
+    }
 }
 
 fn activate(app: &mut App, cache: &Cache, native: AppInit, mut candidates: VecDeque<u64>) {
@@ -125,19 +127,18 @@ fn activate(app: &mut App, cache: &Cache, native: AppInit, mut candidates: VecDe
             .load(revision)
             .and_then(|bytes| Instance::load(&bytes))
             .and_then(|mut vm| {
-                let result = vm.send::<Output>(Command::Boot(boot(app)?))?;
+                let result = vm.present(app, Command::Boot(boot(app)))?;
                 check_databases(app, &result.databases)?;
                 #[cfg(feature = "db")]
                 vm.set_database_root(app.shared_data_dir());
-                Ok((vm, result))
+                Ok(vm)
             });
         match loaded {
-            Ok((vm, initial)) => {
+            Ok(vm) => {
                 app.install_driver(Box::new(Controller {
                     vm: Rc::new(RefCell::new(Some(vm))),
                     events: VecDeque::new(),
                     work_pending: false,
-                    initial: Some(initial),
                     environment: app.environment().clone(),
                     native,
                     cache: cache.clone(),
@@ -177,20 +178,6 @@ fn check_databases(_app: &App, databases: &[String]) -> Result<(), Error> {
     Err(Error::Rejected)
 }
 
-fn snapshot(storage: &mut dyn Storage) -> Result<Values, Error> {
-    let mut budget = MAX_FRAME;
-    let mut values = Values::new();
-    for key in storage.keys() {
-        if let Some(value) = storage.get(&key) {
-            budget = budget
-                .checked_sub(key.len() + value.len() + 6)
-                .ok_or(Error::Input)?;
-            values.insert(key, value);
-        }
-    }
-    Ok(values)
-}
-
 fn commit(storage: &mut dyn Storage, changes: Changes) {
     for (key, value) in changes {
         if let Some(value) = value {
@@ -223,7 +210,6 @@ struct Controller {
     vm: Rc<RefCell<Option<Instance>>>,
     events: VecDeque<Event>,
     work_pending: bool,
-    initial: Option<Output>,
     environment: Environment,
     native: AppInit,
     cache: Cache,
@@ -276,32 +262,24 @@ impl Controller {
         if let Some(env) = &environment {
             self.environment = env.clone();
         }
-        let cloud = match &event {
-            Event::Cloud(keys) => keys
-                .iter()
-                .map(|k| (k.clone(), app.cloud_storage().get(k)))
-                .collect(),
-            _ => Changes::default(),
-        };
-        let mut output = self
+        let output = self
             .vm
             .borrow_mut()
             .as_mut()
             .ok_or(Error::Execution)?
-            .send::<Output>(Command::Event {
-                event,
-                environment,
-                cloud,
-                reply,
-            })?;
+            .present(
+                app,
+                Command::Event {
+                    event,
+                    environment,
+                    reply,
+                },
+            )?;
         check_databases(app, &output.databases)?;
-        if let Some(mut initial) = self.initial.take() {
-            initial.local.append(&mut output.local);
-            initial.cloud.append(&mut output.cloud);
-            initial.outgoing.append(&mut output.outgoing);
-            output.local = initial.local;
-            output.cloud = initial.cloud;
-            output.outgoing = initial.outgoing;
+        if output.frame.requests.iter().any(|request| {
+            matches!(request, PlatformRequest::Device { id, .. } if *id > i64::MAX as u64)
+        }) {
+            return Err(Error::Rejected);
         }
         if self.pending.len() + output.outgoing.len() > MAX_REQUESTS
             || !output
@@ -315,7 +293,10 @@ impl Controller {
         for patch in &output.frame.patches {
             match patch {
                 Patch::Create { id, .. } => {
-                    if !self.mounted.insert(*id) || self.mounted.len() > 65_536 {
+                    if *id > i64::MAX as u64
+                        || !self.mounted.insert(*id)
+                        || self.mounted.len() > 65_536
+                    {
                         return Err(Error::Rejected);
                     }
                 }
@@ -419,10 +400,8 @@ impl Driver for Controller {
             self.native.clone(),
             std::mem::take(&mut self.candidates),
         );
-        self.mounted
-            .iter()
-            .rev()
-            .map(|&id| Patch::Destroy { id })
+        std::iter::once(Patch::SetLayers { ids: vec![] })
+            .chain(self.mounted.iter().rev().map(|&id| Patch::Destroy { id }))
             .collect()
     }
 }

@@ -283,6 +283,8 @@ pub trait Backend {
 pub struct Runtime {
     /// The app state: entities, globals and platform services.
     pub app: App,
+    #[cfg(all(feature = "ota", not(target_arch = "wasm32")))]
+    deferred_patches: Vec<Patch>,
     reconciler: Reconciler,
     /// `prism dev`: where the current route is saved, so a restart reopens it.
     dev_state: Option<(std::path::PathBuf, String)>,
@@ -381,6 +383,8 @@ impl Runtime {
         init(&mut app);
         Runtime {
             app,
+            #[cfg(all(feature = "ota", not(target_arch = "wasm32")))]
+            deferred_patches: Vec::new(),
             reconciler: Reconciler::new(),
             dev_state: std::env::var_os("PRISM_DEV_STATE").map(|p| (p.into(), String::new())),
             across_key: None,
@@ -952,8 +956,18 @@ impl Runtime {
         if self.app.has_dirty() {
             self.render_dirty()
         } else {
-            Vec::new()
+            self.with_deferred(Vec::new())
         }
+    }
+
+    fn with_deferred(&mut self, patches: Vec<Patch>) -> Vec<Patch> {
+        #[cfg(all(feature = "ota", not(target_arch = "wasm32")))]
+        if !self.deferred_patches.is_empty() {
+            let mut first = std::mem::take(&mut self.deferred_patches);
+            first.extend(patches);
+            return first;
+        }
+        patches
     }
 
     /// The mounted node named `name` (`.id(name)`), if any.
@@ -1006,6 +1020,10 @@ impl Runtime {
 
     /// When the earliest pending timer is due, if any.
     pub fn next_timer(&self) -> Option<std::time::Instant> {
+        #[cfg(all(feature = "ota", not(target_arch = "wasm32")))]
+        if !self.deferred_patches.is_empty() {
+            return Some(std::time::Instant::now());
+        }
         #[cfg(all(feature = "ota", not(target_arch = "wasm32")))]
         if let Some(session) = &self.app.update {
             if self.app.executor.has_ready() {
@@ -1137,7 +1155,9 @@ impl Runtime {
     pub fn take_requests(&mut self) -> Vec<PlatformRequest> {
         #[cfg(all(feature = "ota", not(target_arch = "wasm32")))]
         if let Some(session) = &mut self.app.update {
-            return std::mem::take(&mut session.frame.requests);
+            let mut requests = std::mem::take(&mut self.app.surfaces.requests);
+            requests.append(&mut session.frame.requests);
+            return requests;
         }
         self.app.take_requests()
     }
@@ -1317,7 +1337,7 @@ impl Runtime {
             *saved = path.to_string();
             let _ = std::fs::write(file, path);
         }
-        patches
+        self.with_deferred(patches)
     }
 
     /// A backend's answer to device call `id`. Returns the resulting patches.

@@ -1,12 +1,12 @@
 //! Entry points linked from the SDK into the application's normal WASI bin.
-use super::{Boot, Changes, Command, MAX_FRAME, Output, Values};
+use super::{Boot, Changes, Command, MAX_FRAME, Output};
 use prism_core::{AppInit, Runtime, RuntimeOptions, Storage};
 use std::{cell::RefCell, io::Cursor, rc::Rc};
 
 thread_local! {
     static INIT: RefCell<Option<AppInit>> = const { RefCell::new(None) };
     static WINDOW: RefCell<Option<Window>> = const { RefCell::new(None) };
-    static INPUT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+    static INPUT: RefCell<(Vec<u8>, usize)> = RefCell::new((vec![0; MAX_FRAME], 0));
     static OUTPUT: RefCell<Vec<u8>> = RefCell::new(vec![0; MAX_FRAME]);
 }
 
@@ -20,48 +20,55 @@ pub fn register(init: AppInit) {
 // never flushes a partially written user preference to the host.
 #[derive(Clone, Default)]
 struct Store {
-    values: Rc<RefCell<Values>>,
+    cloud: bool,
     changed: Rc<RefCell<Changes>>,
 }
 
 impl Store {
-    fn new(values: Values) -> Self {
-        Self {
-            values: Rc::new(RefCell::new(values)),
-            ..Self::default()
+    #[allow(unsafe_code)]
+    fn read<T: serde::de::DeserializeOwned>(&self, key: Option<&str>) -> T {
+        #[link(wasm_import_module = "prism_v1")]
+        unsafe extern "C" {
+            fn storage(selector: u32, key: *const u8, len: u32, out: *mut u8) -> u32;
         }
-    }
-
-    fn refresh(&self, changes: Changes) {
-        let mut values = self.values.borrow_mut();
-        for (key, value) in changes {
-            match value {
-                Some(value) => {
-                    values.insert(key, value);
-                }
-                None => {
-                    values.remove(&key);
-                }
-            }
-        }
+        let selector = u32::from(self.cloud) | (u32::from(key.is_none()) << 1);
+        let key = key.unwrap_or_default();
+        // The command has been decoded into owned fields. Reuse its input
+        // buffer for this read, even for the first read during AppInit.
+        INPUT.with_borrow_mut(|(buf, _)| {
+            // SAFETY: the installed SDK reads the immutable UTF-8 key, writes
+            // up to MAX_FRAME bytes, and never retains either pointer.
+            let n = unsafe { storage(selector, key.as_ptr(), key.len() as u32, buf.as_mut_ptr()) };
+            serde_json::from_slice(&buf[..n as usize]).expect("storage reply")
+        })
     }
 }
 
 impl Storage for Store {
     fn get(&self, key: &str) -> Option<String> {
-        self.values.borrow().get(key).cloned()
+        self.changed
+            .borrow()
+            .get(key)
+            .cloned()
+            .unwrap_or_else(|| self.read(Some(key)))
     }
     fn keys(&self) -> Vec<String> {
-        self.values.borrow().keys().cloned().collect()
+        let mut keys: std::collections::BTreeSet<String> = self.read(None);
+        for (key, value) in self.changed.borrow().iter() {
+            if value.is_some() {
+                keys.insert(key.clone());
+            } else {
+                keys.remove(key);
+            }
+        }
+        keys.into_iter().collect()
     }
     fn set(&mut self, key: &str, value: &str) {
-        self.values.borrow_mut().insert(key.into(), value.into());
         self.changed
             .borrow_mut()
             .insert(key.into(), Some(value.into()));
     }
     fn remove(&mut self, key: &str) {
-        self.values.borrow_mut().remove(key);
         self.changed.borrow_mut().insert(key.into(), None);
     }
 }
@@ -78,10 +85,13 @@ impl Window {
         let init = INIT
             .with_borrow_mut(Option::take)
             .expect("Application::run");
-        let local = Store::new(boot.local);
-        let cloud = Store::new(boot.cloud);
-        let runtime = Runtime::with_options(
-            &init,
+        let local = Store::default();
+        let cloud = Store {
+            cloud: true,
+            ..Default::default()
+        };
+        let runtime = Runtime::with_update_options(
+            init,
             RuntimeOptions {
                 path: boot.path,
                 platform: Some(boot.platform),
@@ -93,6 +103,7 @@ impl Window {
                 cloud_storage: Some(Box::new(cloud.clone())),
                 ..Default::default()
             },
+            boot.after,
         );
         Self {
             runtime,
@@ -107,7 +118,15 @@ fn run(slot: &mut Option<Window>, command: Command, output: &mut Cursor<&mut [u8
         Command::Boot(boot) => {
             assert!(slot.is_none());
             *slot = Some(Window::new(boot));
-            Default::default()
+            // Keep startup writes and outgoing requests in the application
+            // until the first successful event. A trap cannot leak either.
+            let initial = Output {
+                #[cfg(feature = "db")]
+                databases: prism_db::update::guest::opened(),
+                ..Output::default()
+            };
+            serde_json::to_writer(output, &initial).unwrap();
+            return;
         }
         Command::Work => {
             prism_core::update::run_one_job();
@@ -122,14 +141,12 @@ fn run(slot: &mut Option<Window>, command: Command, output: &mut Cursor<&mut [u8
         Command::Event {
             event,
             environment,
-            cloud,
             reply,
         } => {
             let window = slot.as_mut().unwrap();
             if let Some(environment) = environment {
                 window.runtime.app.set_environment(environment);
             }
-            window.cloud.refresh(cloud);
             if let Some((id, reply)) = reply {
                 prism_http::portable::deliver(id, reply);
             }
@@ -157,8 +174,8 @@ fn run(slot: &mut Option<Window>, command: Command, output: &mut Cursor<&mut [u8
 #[unsafe(no_mangle)]
 pub extern "C" fn prism_app_input_v1(len: u32) -> u32 {
     assert!((1..=MAX_FRAME).contains(&(len as usize)));
-    INPUT.with_borrow_mut(|input| {
-        input.resize(len as usize, 0);
+    INPUT.with_borrow_mut(|(input, size)| {
+        *size = len as usize;
         input.as_mut_ptr() as u32
     })
 }
@@ -166,7 +183,7 @@ pub extern "C" fn prism_app_input_v1(len: u32) -> u32 {
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn prism_app_call_v1() -> u64 {
-    let command = INPUT.with_borrow(|bytes| serde_json::from_slice(bytes).unwrap());
+    let command = INPUT.with_borrow(|(bytes, len)| serde_json::from_slice(&bytes[..*len]).unwrap());
     OUTPUT.with_borrow_mut(|bytes| {
         let mut dst = Cursor::new(bytes.as_mut_slice());
         WINDOW.with_borrow_mut(|slot| run(slot, command, &mut dst));

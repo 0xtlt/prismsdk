@@ -938,7 +938,7 @@ pub struct Reconciler {
     nodes: IdMap<NodeId, MNode>,
     root: Option<NodeId>,
     entity_roots: IdMap<EntityId, NodeId>,
-    next_id: NodeId,
+    pub(crate) next_id: NodeId,
     click: IdMap<NodeId, Handler<ClickEvent>>,
     input: IdMap<NodeId, Handler<InputEvent>>,
     rich_input: IdMap<NodeId, Handler<RichInputEvent>>,

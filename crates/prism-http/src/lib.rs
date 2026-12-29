@@ -14,6 +14,7 @@ pub mod oauth;
 #[cfg(all(feature = "ota", target_os = "wasi"))]
 pub mod portable;
 
+#[cfg(not(all(feature = "ota", target_os = "wasi")))]
 use std::io::Read;
 use std::time::Duration;
 
@@ -207,6 +208,7 @@ pub(crate) fn shown_url(url: &str) -> String {
 }
 
 /// An error message about `url`, without the URL's credentials.
+#[cfg(not(all(feature = "ota", target_os = "wasi")))]
 fn scrubbed(message: String, url: &str) -> String {
     let message = message.replace(url, &shown_url(url));
     match url.find(['?', '#']) {
@@ -216,6 +218,7 @@ fn scrubbed(message: String, url: &str) -> String {
 }
 
 /// Headers a redirect to another origin always drops (#250), like browsers.
+#[cfg(not(all(feature = "ota", target_os = "wasi")))]
 const ALWAYS_SECRET: [&str; 3] = ["authorization", "proxy-authorization", "cookie"];
 
 impl Request {
@@ -320,6 +323,16 @@ impl Request {
         })
     }
 
+    /// Deliver the bounded response fetched on a native worker.
+    #[cfg(all(feature = "ota", target_os = "wasi"))]
+    pub fn send_stream_blocking(
+        self,
+        on_chunk: impl FnMut(&[u8], Progress) -> bool,
+    ) -> Result<ResponseHead, Error> {
+        portable::stream(self.send_blocking(), on_chunk)
+    }
+
+    #[cfg(not(all(feature = "ota", target_os = "wasi")))]
     /// Performs the request on the current thread, handing the response
     /// body to `on_chunk` as it arrives (#250), with its [`Progress`]:
     /// write a large download to disk without holding it in memory.
@@ -362,6 +375,7 @@ impl Request {
 
     /// Sends the request, following redirects by hand (#250): ureq follows
     /// none, so secret headers are dropped when one leaves the origin.
+    #[cfg(not(all(feature = "ota", target_os = "wasi")))]
     #[allow(clippy::type_complexity)]
     fn open(self) -> Result<(u16, Vec<(String, String)>, ureq::http::Response<ureq::Body>), Error> {
         let config = ureq::Agent::config_builder()
@@ -479,12 +493,14 @@ impl std::fmt::Debug for ResponseHead {
     }
 }
 
+#[cfg(not(all(feature = "ota", target_os = "wasi")))]
 fn too_large(max: u64) -> Error {
     Error(format!("the response is larger than the {max}-byte limit"))
 }
 
 /// `https://example.com:8443` for any URL on that origin (lowercase, the
 /// default port left out).
+#[cfg(not(all(feature = "ota", target_os = "wasi")))]
 fn origin_of(url: &str) -> String {
     let (scheme, rest) = url.split_once("://").unwrap_or(("", url));
     let scheme = scheme.to_ascii_lowercase();
@@ -502,6 +518,7 @@ fn origin_of(url: &str) -> String {
 }
 
 /// A redirect's `Location` resolved against the URL it came from.
+#[cfg(not(all(feature = "ota", target_os = "wasi")))]
 fn resolve(base: &str, location: &str) -> Option<String> {
     let location = location.trim();
     if location.is_empty() {
@@ -527,6 +544,7 @@ fn resolve(base: &str, location: &str) -> Option<String> {
     Some(format!("{scheme}://{authority}{folder}/{location}"))
 }
 
+#[cfg(not(all(feature = "ota", target_os = "wasi")))]
 fn with_headers<B>(
     mut req: ureq::RequestBuilder<B>,
     headers: &[(String, String)],
@@ -622,27 +640,7 @@ impl FetchStream for AsyncApp {
     ) -> Background<Result<ResponseHead, Error>> {
         #[cfg(all(feature = "ota", target_os = "wasi"))]
         {
-            let mut on_chunk = on_chunk;
-            portable::fetch(request, move |result| {
-                let Response {
-                    status,
-                    headers,
-                    body,
-                } = result?;
-                let received = body.len() as u64;
-                if !body.is_empty()
-                    && !on_chunk(
-                        &body,
-                        Progress {
-                            received,
-                            total: Some(received),
-                        },
-                    )
-                {
-                    return Err(Error("download cancelled".into()));
-                }
-                Ok(ResponseHead { status, headers })
-            })
+            portable::fetch(request, move |result| portable::stream(result, on_chunk))
         }
         #[cfg(not(all(feature = "ota", target_os = "wasi")))]
         self.background(move || request.send_stream_blocking(on_chunk))
@@ -651,9 +649,11 @@ impl FetchStream for AsyncApp {
 
 /// The resolver of [`Request::public_only`]: the system's answer, refused
 /// when any address in it is not public (a name can mix them).
+#[cfg(not(all(feature = "ota", target_os = "wasi")))]
 #[derive(Debug, Default)]
 struct PublicOnly(ureq::unversioned::resolver::DefaultResolver);
 
+#[cfg(not(all(feature = "ota", target_os = "wasi")))]
 impl ureq::unversioned::resolver::Resolver for PublicOnly {
     fn resolve(
         &self,
@@ -668,6 +668,7 @@ impl ureq::unversioned::resolver::Resolver for PublicOnly {
 }
 
 /// An error unless every address of `host` is public.
+#[cfg(not(all(feature = "ota", target_os = "wasi")))]
 fn screen(host: &str, addrs: &[std::net::SocketAddr]) -> Result<(), ureq::Error> {
     if addrs.is_empty() || addrs.iter().any(|a| !is_public(a.ip())) {
         return Err(ureq::Error::Io(std::io::Error::new(
@@ -682,6 +683,7 @@ fn screen(host: &str, addrs: &[std::net::SocketAddr]) -> Result<(), ureq::Error>
 /// `prism-push`'s endpoint check): not loopback, private, shared,
 /// link-local, multicast, documentation or reserved, in IPv4 or IPv6,
 /// including IPv4 written as IPv6 (mapped, NAT64, 6to4).
+#[cfg(not(all(feature = "ota", target_os = "wasi")))]
 fn is_public(ip: std::net::IpAddr) -> bool {
     use std::net::{IpAddr, Ipv4Addr};
     fn v4(ip: Ipv4Addr) -> bool {

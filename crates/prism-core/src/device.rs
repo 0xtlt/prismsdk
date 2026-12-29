@@ -940,7 +940,7 @@ pub(crate) type StreamHandler = Rc<dyn Fn(&DeviceEvent, &mut App)>;
 /// Device state kept by the [`App`].
 #[derive(Default)]
 pub(crate) struct Device {
-    next_id: u64,
+    pub(crate) next_id: u64,
     pending: HashMap<u64, Slot>,
     streams: HashMap<u64, StreamHandler>,
 }

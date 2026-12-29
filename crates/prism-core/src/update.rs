@@ -82,6 +82,19 @@ pub struct Frame {
 }
 
 impl Runtime {
+    // A replacement window continues after all ids given to the OS. Late
+    // callbacks from a retired revision must not target its successor.
+    #[cfg(target_os = "wasi")]
+    pub fn with_update_options(init: AppInit, options: RuntimeOptions, after: u64) -> Self {
+        let init: AppInit = Arc::new(move |app| {
+            app.device.next_id = after;
+            init(app);
+        });
+        let mut runtime = Self::with_options(&init, options);
+        runtime.reconciler.next_id = after;
+        runtime
+    }
+
     #[doc(hidden)]
     pub fn answer(&mut self, query: Query) -> Answer {
         let mut answer = Answer::default();
@@ -170,16 +183,30 @@ pub(crate) struct Session {
     pub driver: Box<dyn Driver>,
     pub frame: Frame,
     pub deadline: Option<Instant>,
+    streams: std::collections::BTreeSet<u64>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 impl App {
+    pub fn update_id_floor(&self) -> u64 {
+        self.device.next_id
+    }
+
+    pub fn update_storage(&self, cloud: bool) -> &dyn Storage {
+        if cloud {
+            &*self.cloud.store
+        } else {
+            &*self.storage
+        }
+    }
+
     #[doc(hidden)]
     pub fn install_driver(&mut self, driver: Box<dyn Driver>) {
         self.update = Some(Box::new(Session {
             driver,
             frame: Frame::default(),
             deadline: None,
+            streams: Default::default(),
         }));
     }
 }
@@ -188,8 +215,39 @@ impl App {
 impl Runtime {
     pub(crate) fn forward(&mut self, event: Event) -> Frame {
         let mut session = self.app.update.take().expect("installed driver");
+        let silent = matches!(
+            event,
+            Event::NativeFrames(_)
+                | Event::Headless
+                | Event::Cancel(_)
+                | Event::BackgroundPush(_)
+                | Event::BackgroundTask(_)
+                | Event::WidgetAction(_)
+                | Event::RefreshWidget(_)
+        );
         task::poll_tasks(&mut self.app);
-        if let Some(mut frame) = session.driver.step(&mut self.app, event) {
+        let mut result = if let Some(mut frame) = session.driver.step(&mut self.app, event) {
+            for patch in &frame.patches {
+                if let Patch::Create { id, .. } = patch {
+                    self.reconciler.next_id = self.reconciler.next_id.max(*id);
+                }
+            }
+            for request in &frame.requests {
+                if let PlatformRequest::Device { id, call } = request {
+                    self.app.device.next_id = self.app.device.next_id.max(*id);
+                    match call {
+                        DeviceCall::WatchLocation(_)
+                        | DeviceCall::WatchMotion(_)
+                        | DeviceCall::WatchEntitlements => {
+                            session.streams.insert(*id);
+                        }
+                        DeviceCall::StopWatch => {
+                            session.streams.remove(id);
+                        }
+                        _ => {}
+                    }
+                }
+            }
             session.deadline = frame.timer.and_then(|d| Instant::now().checked_add(d));
             let result = Frame {
                 patches: std::mem::take(&mut frame.patches),
@@ -207,13 +265,35 @@ impl Runtime {
         } else {
             // A failing event may already have initiated a side effect. Never
             // replay it against the native application.
-            let mut patches = session.driver.recover(&mut self.app);
+            self.app.device.next_id = self.app.device.next_id.max(self.reconciler.next_id);
+            self.app
+                .surfaces
+                .requests
+                .extend(
+                    session
+                        .streams
+                        .into_iter()
+                        .map(|id| PlatformRequest::Device {
+                            id,
+                            call: DeviceCall::StopWatch,
+                        }),
+                );
+            let mut patches = std::mem::take(&mut self.deferred_patches);
+            patches.extend(session.driver.recover(&mut self.app));
             patches.extend(self.render());
             Frame {
                 patches,
                 ..Frame::default()
             }
+        };
+        // Methods like set_native_frames don't return patches. Preserve any
+        // queued UI work or recovery paint for the next visible commit.
+        if silent {
+            self.deferred_patches.append(&mut result.patches);
+        } else {
+            result.patches = self.with_deferred(result.patches);
         }
+        result
     }
 }
 
@@ -285,4 +365,71 @@ pub fn worker_call<T: serde::de::DeserializeOwned>(
         )
     };
     serde_json::from_slice(output.get(..len as usize)?).ok()
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn silent_failure_stops_streams_and_paints_the_fallback_with_fresh_ids() {
+    struct Native;
+    impl Render for Native {
+        fn render(&mut self, _: &mut Context<Self>) -> impl IntoElement {
+            text("Original app")
+        }
+    }
+    struct Trial;
+    impl Driver for Trial {
+        fn step(&mut self, _: &mut App, event: Event) -> Option<Frame> {
+            match event {
+                Event::Render => Some(Frame {
+                    patches: vec![
+                        Patch::Create {
+                            id: 42,
+                            kind: NodeKind::Text,
+                        },
+                        Patch::SetRoot { id: 42 },
+                    ],
+                    requests: vec![PlatformRequest::Device {
+                        id: 9,
+                        call: DeviceCall::WatchLocation(Accuracy::Balanced),
+                    }],
+                    ..Default::default()
+                }),
+                Event::NativeFrames(true) => None,
+                _ => unreachable!(),
+            }
+        }
+        fn query(&self, _: Query) -> Answer {
+            Answer::default()
+        }
+        fn recover(&mut self, app: &mut App) -> Vec<Patch> {
+            let root = app.new_entity(|_| Native);
+            app.set_root(root);
+            app.watch_location(Accuracy::Balanced, |_, _| {});
+            vec![Patch::Destroy { id: 42 }]
+        }
+    }
+    let init: AppInit = Arc::new(|app| app.install_driver(Box::new(Trial)));
+    let mut runtime = Runtime::new(&init);
+    runtime.render();
+    runtime.take_requests();
+    runtime.set_native_frames(true);
+    assert!(runtime.next_timer().is_some_and(|t| t <= Instant::now()));
+    let changes = runtime.poll();
+    assert!(matches!(changes.first(), Some(Patch::Destroy { id: 42 })));
+    assert!(
+        changes
+            .iter()
+            .any(|p| matches!(p, Patch::SetRoot { id } if *id > 42))
+    );
+    assert!(
+        changes
+            .iter()
+            .any(|p| matches!(p, Patch::SetText { text, .. } if text == "Original app"))
+    );
+    let requests = runtime.take_requests();
+    assert!(matches!(requests.as_slice(), [
+        PlatformRequest::Device { id: 9, call: DeviceCall::StopWatch },
+        PlatformRequest::Device { id, call: DeviceCall::WatchLocation(_) },
+    ] if *id > 9));
+    assert!(runtime.poll().is_empty());
 }

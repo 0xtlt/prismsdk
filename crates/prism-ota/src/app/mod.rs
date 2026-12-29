@@ -24,21 +24,19 @@ use std::collections::BTreeMap;
 
 // Each call is bounded independently of the size of the application's code.
 const MAX_FRAME: usize = 4 * 1024 * 1024;
-type Values = BTreeMap<String, String>;
 type Changes = BTreeMap<String, Option<String>>;
 type Reply = (u64, Result<Response, HttpError>);
 
 #[derive(Serialize, Deserialize)]
 struct Boot {
     sdk: String,
+    after: u64,
     path: String,
     platform: Platform,
     capabilities: Capabilities,
     viewport: (f32, f32),
     device_info: DeviceInfo,
     environment: Environment,
-    local: Values,
-    cloud: Values,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -48,7 +46,6 @@ enum Command {
     Event {
         event: Event,
         environment: Option<Environment>,
-        cloud: Changes,
         reply: Option<Reply>,
     },
     Query(Query),

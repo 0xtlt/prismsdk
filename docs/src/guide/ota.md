@@ -43,7 +43,9 @@ prism ota build --revision 1 --key ../release.der
 The CLI asks Cargo to build the actual application binary, verifies that
 the interpreter can start it and prints the path to one signed `.prism`
 file. Serve those bytes at the configured HTTPS URL with status 200.
-Return 204 when there is no update. Hosting and rollout are under your
+Return 204 when there is no update. With an HTTP `ETag`, Prism can send
+`If-None-Match` on later checks and accept 304 without downloading the
+same package again. Hosting and rollout are under your
 control. Use an explicit loopback socket address for local HTTP tests.
 
 Build from the release branch with the same SDK, bundle identifier, app
@@ -101,8 +103,9 @@ artifact on an installed build before making it available to users.
   from the installed build require a native release. A compile failure
   stops packaging.
 - The signed package limit is 16 MiB. A window gets 64 MiB of linear
-  memory and a 4 MiB message limit. The current bridge snapshots local
-  and cloud key-value stores at startup. The HTTP bridge bounds responses
+  memory and a 4 MiB message limit. Local and cloud keys are read on demand.
+  Writes are sent after the guest completes the event. One event can read
+  at most 4,096 times and 16 MiB in total. The HTTP bridge bounds responses
   to 768 KiB and buffers streamed responses. A background job gets eight
   synchronous service calls and at most two seconds of sleep. SQL results
   are limited to 4,096 rows and 1 MiB per query. Device permissions and
