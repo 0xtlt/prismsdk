@@ -50,9 +50,11 @@ extension, the Android Java host) are embedded in the binary and written under
 `prism ota init --url <https-url> --key <new-file>` creates an external
 signing key and adds `[updates]` to `Prism.toml`. Ship the enabled native
 build once. Edit ordinary Rust files and run
-`prism ota build --revision <n> --key <file> [--flavor <name>]` to create
-one signed app package to serve at that URL. See [signed app updates](guide/ota.md)
-for compatibility, testing and recovery.
+`prism ota build --revision <n> --key <file> [--flavor <name>] [--code-only]`
+to create one signed package to serve at that URL. The CLI includes the
+project's pictures and runtime fonts by default. Pass `--code-only` to
+skip the assets directory. See [signed app updates](guide/ota.md) for
+compatibility, testing and recovery.
 
 ## `Prism.toml`
 

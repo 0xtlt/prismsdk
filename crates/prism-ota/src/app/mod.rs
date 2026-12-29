@@ -14,7 +14,14 @@ mod host;
 #[cfg(not(target_arch = "wasm32"))]
 mod interpreter;
 #[cfg(not(target_arch = "wasm32"))]
-pub use host::{Config, wrap};
+pub use host::{Config, asset_directory, wrap};
+
+#[cfg(not(target_arch = "wasm32"))]
+pub use prism_core::update::supports_asset;
+#[cfg(not(target_arch = "wasm32"))]
+pub const ASSET_SECTION: &str = "prism.asset.v1/";
+#[cfg(not(target_arch = "wasm32"))]
+pub const MAX_PAYLOAD: usize = host::MAX_APP - crate::package::OVERHEAD;
 
 use prism_core::update::{Event, Frame, Query};
 use prism_core::{Capabilities, DeviceInfo, Environment, Platform};
@@ -42,6 +49,7 @@ struct Boot {
 #[derive(Serialize, Deserialize)]
 #[allow(clippy::large_enum_variant)]
 enum Command {
+    AssetDirectory,
     Boot(Boot),
     Event {
         event: Event,

@@ -241,10 +241,14 @@ pub(super) struct Instance {
     input: TypedFunc<u32, u32>,
     call: TypedFunc<(), u64>,
     buffer: Vec<u8>,
+    resources: prism_core::update::Resources,
 }
 
 impl Instance {
     pub fn load(wasm: &[u8]) -> Result<Self, Error> {
+        if wasm.len() > super::host::MAX_APP {
+            return Err(Error::Package);
+        }
         let mut config = Config::default();
         config
             .compilation_mode(CompilationMode::LazyTranslation)
@@ -253,6 +257,16 @@ impl Instance {
             .set_max_recursion_depth(512);
         let engine = Engine::new(&config);
         let module = Module::new(&engine, wasm).map_err(|_| Error::Module)?;
+        let mut files = prism_core::EmbeddedAssets::new();
+        for section in module.custom_sections() {
+            if let Some(name) = section.name().strip_prefix(super::ASSET_SECTION) {
+                if !super::supports_asset(name) || files.len() == 4096 || files.get(name).is_some()
+                {
+                    return Err(Error::Package);
+                }
+                files.insert(name, section.data().to_vec());
+            }
+        }
         let limits = StoreLimitsBuilder::new()
             .instances(1)
             .memories(1)
@@ -301,6 +315,7 @@ impl Instance {
             input,
             call,
             buffer: vec![0; MAX_FRAME],
+            resources: prism_core::update::Resources::new(files),
         })
     }
 
@@ -325,9 +340,13 @@ impl Instance {
     ) -> Result<super::Output, Error> {
         self.store.data_mut().reads_left = 4096;
         self.store.data_mut().bytes_left = MAX_FRAME * 4;
-        let result = WINDOW.set(app, || self.send(command));
+        let result = WINDOW.set(app, || self.send::<super::Output>(command));
         self.store.data_mut().reads_left = 0;
-        result
+        let mut output = result?;
+        self.resources
+            .resolve(&mut output.frame)
+            .ok_or(Error::Rejected)?;
+        Ok(output)
     }
 
     pub fn send<T: DeserializeOwned>(&mut self, command: Command) -> Result<T, Error> {

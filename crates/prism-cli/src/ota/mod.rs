@@ -1,4 +1,5 @@
 //! One project configuration, shared by the installed app and its publisher.
+mod assets;
 mod publish;
 #[cfg(test)]
 mod tests;

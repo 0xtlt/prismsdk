@@ -34,6 +34,8 @@ prism-apple-build.workspace = true
 prism-build.workspace = true
 # Sign and verify app packages with the same runtime as the device.
 prism-ota = { workspace = true, features = ["app"] }
+# Add app images and fonts to the signed portable binary as custom sections.
+wasm-encoder = { version = "0.245", default-features = false }
 # WASM islands: wasm-bindgen as a library (the version prism-island pins,
 # so users install no CLI), and their gzip / brotli sizes.
 wasm-bindgen-cli-support = "=0.2.130"

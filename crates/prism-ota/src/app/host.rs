@@ -17,6 +17,12 @@ pub(super) const MAX_APP: usize = 16 * 1024 * 1024;
 const MAX_REQUESTS: usize = 32;
 const MAX_BODY: u64 = 768 * 1024;
 
+// Query the actual application configuration. The publisher separately
+// checks the returned directory against its project before reading files.
+pub fn asset_directory(wasm: &[u8]) -> Result<Option<String>, Error> {
+    Instance::load(wasm)?.send(Command::AssetDirectory)
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Config {

@@ -10,9 +10,10 @@ use std::sync::Arc;
 const DOMAIN: &[u8] = b"Prism OTA\x00\x01";
 const HEADER: usize = DOMAIN.len() + 32 + 8;
 const SIGNATURE: usize = 64;
+pub(crate) const OVERHEAD: usize = HEADER + SIGNATURE;
 
 /// Upper bound for an entire signed download. Apply it while reading the body.
-pub const MAX_PACKAGE: usize = HEADER + 2 * 1024 * 1024 + SIGNATURE;
+pub const MAX_PACKAGE: usize = OVERHEAD + 2 * 1024 * 1024;
 
 /// The identity and trust policy compiled into the app for one screen.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -197,7 +198,7 @@ impl Policy {
         wasm: &[u8],
         sign: impl FnOnce(&[u8]) -> [u8; SIGNATURE],
     ) -> Result<Vec<u8>, Error> {
-        if wasm.is_empty() || wasm.len() > self.limit - HEADER - SIGNATURE {
+        if wasm.is_empty() || wasm.len() > self.limit - OVERHEAD {
             return Err(Error::Package);
         }
         if revision <= self.native_revision {

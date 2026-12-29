@@ -133,6 +133,10 @@ Secrets in the Keychain, Android Keystore, Secret Service or Windows Credential 
 
 Lifecycle events, `finish_in_background`, periodic tasks even when the app is closed. → [Background execution](docs/src/guide/background.md)
 
+## Signed app updates (experimental)
+
+Enable the project with `prism ota init`. Ship the native build once, then package a correction spanning ordinary Rust modules with `prism ota build`. → [Signed app updates](docs/src/guide/ota.md)
+
 ## Dialogs, menus, tray
 
 Alerts, sheets, context menus, the menu bar (macOS, Linux, Windows) and tray. → [Dialogs, menus, tray](docs/src/guide/dialogs-menus.md)

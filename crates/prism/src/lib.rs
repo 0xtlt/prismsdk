@@ -532,7 +532,7 @@ impl Application {
         });
         #[cfg(all(feature = "ota", target_os = "wasi"))]
         {
-            prism_ota::app::register(init);
+            prism_ota::app::register(init, self.config);
         }
         #[cfg(not(all(feature = "ota", target_os = "wasi")))]
         self.start_backend(init);

@@ -11,8 +11,9 @@ bumps the minor version). Every crate of the workspace shares one version.
 
 - Experimental signed app updates. Enable the project once with
   `prism ota init`. The CLI builds multi-file Rust fixes from the regular
-  Cargo binary with `prism ota build`. The installed app verifies the
-  package, stages it for a cold launch and recovers from failed updates.
+  Cargo binary with `prism ota build`, including pictures and runtime
+  fonts. The installed app verifies the package, stages it for a cold
+  launch and recovers from failed updates.
   A lower-level API supports individual handlers with explicit validation.
 
 ## 0.7.5 (2026-12-16)

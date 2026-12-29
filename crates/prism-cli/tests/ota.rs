@@ -24,7 +24,7 @@ pub fn root(cx: &mut App) -> Entity<Router> {
         .build(cx)
 }
 pub fn run() {
-    Application::new().run(root);
+    Application::new().assets(concat!(env!("CARGO_MANIFEST_DIR"), "/assets")).run(root);
 }
 "#;
 
@@ -71,6 +71,8 @@ impl Render for Form {
     fn render(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         screen("Login").child(div()
             .child(text(format!("Sign in {}", self.taps)))
+            .child(picture("badges/prism.png"))
+            .child(text("badges/prism.png"))
             .child(button("Count").id("count").on_click(cx.listener(|me, _, _| me.taps += 1)))
             .child(button("Continue").id("submit").on_click(cx.listener(|_, _, cx| {
                 cx.spawn(async move |_, cx| Form::submit(cx, "ENDPOINT").await);
@@ -124,6 +126,9 @@ fn main() {
         _ => "Bonjour 0",
     };
     assert!(text_is(&initial, label), "expected {label} at launch");
+    assert!(text_is(&initial, "badges/prism.png"), "plain text remains plain text");
+    let image = initial.iter().any(|p| matches!(p, Patch::SetText { text, .. } if text.starts_with("data:image/png;base64,iVBOR")));
+    assert_eq!(image, mode != "native", "an updated picture uses the signed image bytes");
     let count = rt.node_named("count").unwrap();
     let patches = rt.dispatch(UiEvent::Click(count));
     if mode == "trap" {
@@ -261,6 +266,13 @@ fn same_source_signed_update() {
     )
     .unwrap();
     fs::write(source.join("main.rs"), &main).unwrap();
+    let badges = app.join("assets/badges");
+    fs::create_dir_all(&badges).unwrap();
+    fs::copy(
+        repo.join("examples/counter/assets/prism.png"),
+        badges.join("prism.png"),
+    )
+    .unwrap();
     // Ordinary edits, including a new private generic helper.
     let fix = form
         .replace("Sign in", "Bonjour")

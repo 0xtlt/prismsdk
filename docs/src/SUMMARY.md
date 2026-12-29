@@ -32,6 +32,7 @@
 - [Security: secrets, biometrics, sign-in](guide/security.md)
 - [Background execution](guide/background.md)
 - [Signed app updates (experimental)](guide/ota.md)
+  - [Custom update handlers](guide/ota-handlers.md)
 - [Widgets, Live Activities, notifications](guide/system-surfaces.md)
 - [Remote push notifications](guide/push.md)
 - [In-app purchases](guide/purchases.md)

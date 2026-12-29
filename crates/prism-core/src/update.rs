@@ -8,6 +8,8 @@
 use crate::*;
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
+mod assets;
+pub use assets::{Resources, supports_asset};
 
 #[cfg(target_os = "wasi")]
 pub fn work_pending() -> bool {

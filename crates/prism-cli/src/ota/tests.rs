@@ -93,12 +93,12 @@ fn keys_flavors_and_disabled_builds_are_isolated() {
     let wrong = dir.join("other.der");
     publish::keygen(&wrong).unwrap();
     assert!(
-        publish::package(&p, &wrong, 4)
+        publish::package(&p, &wrong, 4, false)
             .unwrap_err()
             .contains("does not match")
     );
     assert!(
-        publish::package(&p, &key, 3)
+        publish::package(&p, &key, 3, false)
             .unwrap_err()
             .contains("revision")
     );

@@ -13,8 +13,9 @@ use std::process::Command;
 const HELP: &str = "\
 prism ota init --url <https-url> --key <new-file>
                                          Set up Prism.toml and create an external signing key
-prism ota build --revision <n> --key <file> [--flavor <name>]
+prism ota build --revision <n> --key <file> [--flavor <name>] [--code-only]
                                          Build and sign a local package for [updates]
+--code-only keeps the installed images and fonts from the assets folder.
 Serve the resulting file at [updates] url. No upload is performed.";
 
 pub fn run(args: &[String]) -> Result<(), String> {
@@ -29,10 +30,14 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let mut url = None;
     let mut flavor = None;
     let mut revision = None;
-    for pair in args[1..].chunks(2) {
-        let [flag, value] = pair else {
-            return Err(HELP.into());
-        };
+    let mut code_only = false;
+    let mut options = args[1..].iter();
+    while let Some(flag) = options.next() {
+        if flag == "--code-only" && action == "build" && !code_only {
+            code_only = true;
+            continue;
+        }
+        let value = options.next().ok_or(HELP)?;
         if value.is_empty() || value.starts_with('-') {
             return Err(HELP.into());
         }
@@ -59,7 +64,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         "build" => {
             let revision = revision.ok_or(HELP)?;
             let project = Project::find_with_flavor(flavor, FlavorMode::Normal)?;
-            println!("{}", package(&project, key, revision)?.display());
+            println!("{}", package(&project, key, revision, code_only)?.display());
         }
         _ => return Err(HELP.into()),
     }
@@ -128,7 +133,12 @@ pub(super) fn keygen(path: &Path) -> Result<String, String> {
     Ok(STANDARD.encode(key.public_key().as_ref()))
 }
 
-pub(super) fn package(p: &Project, key_path: &Path, revision: u64) -> Result<PathBuf, String> {
+pub(super) fn package(
+    p: &Project,
+    key_path: &Path,
+    revision: u64,
+    code_only: bool,
+) -> Result<PathBuf, String> {
     let plan = Plan::load(p)?.ok_or("enable [updates] in Prism.toml first")?;
     if revision <= plan.config.native_revision {
         return Err("revision must be greater than [updates] native_revision".into());
@@ -140,7 +150,10 @@ pub(super) fn package(p: &Project, key_path: &Path, revision: u64) -> Result<Pat
     }
     let out = p.platform_out_dir("ota").join(&p.package);
     fs::create_dir_all(&out).map_err(|e| e.to_string())?;
-    let wasm = compile(p, &plan.feature, &out.join("cargo"))?;
+    let mut wasm = compile(p, &plan.feature, &out.join("cargo"))?;
+    if !code_only {
+        super::assets::append(&p.root, &mut wasm)?;
+    }
     let packet = plan
         .config
         .package(revision, &wasm, |m| {
@@ -190,7 +203,7 @@ fn compile(p: &Project, feature: &str, target: &Path) -> Result<Vec<u8>, String>
         .status()
         .map_err(|e| format!("cargo rustc: {e}"))?;
     if !status.success() {
-        return Err("could not compile the app for wasm32-wasip1. Check that the Rust target is installed and that dependencies support it. No update was published.".into());
+        return Err("could not compile the app for wasm32-wasip1. Install the target with `rustup target add wasm32-wasip1` if missing and check that dependencies support it. No update was published.".into());
     }
     let path = target
         .join("wasm32-wasip1/release")

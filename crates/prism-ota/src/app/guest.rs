@@ -1,18 +1,18 @@
 //! Entry points linked from the SDK into the application's normal WASI bin.
 use super::{Boot, Changes, Command, MAX_FRAME, Output};
-use prism_core::{AppInit, Runtime, RuntimeOptions, Storage};
+use prism_core::{AppConfig, AppInit, Runtime, RuntimeOptions, Storage, update::Resources};
 use std::{cell::RefCell, io::Cursor, rc::Rc};
 
 thread_local! {
-    static INIT: RefCell<Option<AppInit>> = const { RefCell::new(None) };
+    static INIT: RefCell<Option<(AppInit, AppConfig)>> = const { RefCell::new(None) };
     static WINDOW: RefCell<Option<Window>> = const { RefCell::new(None) };
     static INPUT: RefCell<(Vec<u8>, usize)> = RefCell::new((vec![0; MAX_FRAME], 0));
     static OUTPUT: RefCell<Vec<u8>> = RefCell::new(vec![0; MAX_FRAME]);
 }
 
-pub fn register(init: AppInit) {
+pub fn register(init: AppInit, config: AppConfig) {
     INIT.with_borrow_mut(|slot| {
-        assert!(slot.replace(init).is_none());
+        assert!(slot.replace((init, config)).is_none());
     });
 }
 
@@ -75,6 +75,7 @@ impl Storage for Store {
 
 struct Window {
     runtime: Runtime,
+    resources: Resources,
     local: Store,
     cloud: Store,
 }
@@ -82,7 +83,7 @@ struct Window {
 impl Window {
     fn new(boot: Boot) -> Self {
         assert_eq!(boot.sdk, env!("CARGO_PKG_VERSION"));
-        let init = INIT
+        let (init, config) = INIT
             .with_borrow_mut(Option::take)
             .expect("Application::run");
         let local = Store::default();
@@ -107,6 +108,7 @@ impl Window {
         );
         Self {
             runtime,
+            resources: Resources::new(config.embedded_assets),
             local,
             cloud,
         }
@@ -115,6 +117,13 @@ impl Window {
 
 fn run(slot: &mut Option<Window>, command: Command, output: &mut Cursor<&mut [u8]>) {
     let frame = match command {
+        Command::AssetDirectory => {
+            INIT.with_borrow(|slot| {
+                let (_, config) = slot.as_ref().expect("Application::run");
+                serde_json::to_writer(output, &config.assets).unwrap();
+            });
+            return;
+        }
         Command::Boot(boot) => {
             assert!(slot.is_none());
             *slot = Some(Window::new(boot));
@@ -150,7 +159,12 @@ fn run(slot: &mut Option<Window>, command: Command, output: &mut Cursor<&mut [u8
             if let Some((id, reply)) = reply {
                 prism_http::portable::deliver(id, reply);
             }
-            window.runtime.present(event)
+            let mut frame = window.runtime.present(event);
+            window
+                .resources
+                .resolve(&mut frame)
+                .expect("resource budget");
+            frame
         }
     };
     let window = slot.as_mut().unwrap();

@@ -8,7 +8,8 @@ for the next launch and retains a fallback.
 
 See the [guide](https://prismsdk.dev/guide/ota.html) for the trust model,
 runtime limits, delivery, recovery and distribution considerations.
-The separate `Slot` API supports isolated handlers with explicit validation.
+The separate [`Slot` API](https://prismsdk.dev/guide/ota-handlers.html)
+supports isolated computations with explicit validation.
 
 Run `mise run test-ota` in the [Prism workspace](https://github.com/0xtlt/prismsdk)
 to exercise both workflows over loopback.

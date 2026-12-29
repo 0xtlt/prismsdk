@@ -2245,6 +2245,7 @@ dependencies = [
  "toml",
  "ureq",
  "wasm-bindgen-cli-support",
+ "wasm-encoder",
 ]
 
 [[package]]
