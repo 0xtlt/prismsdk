@@ -61,8 +61,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
     match action.as_str() {
         "init" => {
             let key = key.ok_or(HELP)?;
+            let url = url.ok_or(HELP)?;
             let project = Project::find_with_flavor(None, FlavorMode::Normal)?;
-            init(&project, key, url.ok_or(HELP)?)?;
+            init(&project, key, url)?;
         }
         "check" => {
             let project = Project::find_with_flavor(flavor, FlavorMode::Normal)?;

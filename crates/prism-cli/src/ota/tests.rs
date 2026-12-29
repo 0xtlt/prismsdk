@@ -4,6 +4,22 @@ use std::fs;
 use std::process::Command;
 
 #[test]
+fn invalid_ota_options_fail_before_project_discovery() {
+    for args in [
+        &["init", "--key", "release.der"][..],
+        &["check", "--key", "release.der"],
+        &["check", "--revision", "1"],
+        &["check", "--code-only", "--code-only"],
+        &["build", "--key", "release.der"],
+        &["build", "--revision", "1"],
+    ] {
+        let args: Vec<_> = args.iter().map(|arg| arg.to_string()).collect();
+        let err = publish::run(&args).unwrap_err();
+        assert!(err.contains("prism ota init"), "{args:?} returned {err}");
+    }
+}
+
+#[test]
 fn signed_updates_require_a_pinned_key_and_safe_transport() {
     for url in [
         "http://updates.example.org/latest",
