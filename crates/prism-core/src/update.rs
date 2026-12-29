@@ -1,0 +1,207 @@
+//! Internal boundary between the native backend and a portable Prism Runtime.
+//!
+//! The application, its closures, futures and entities all stay on one side.
+//! Only values a platform backend already handles cross the boundary.
+
+#![allow(missing_docs)]
+
+use crate::*;
+use serde::{Deserialize, Serialize};
+use std::time::{Duration, Instant};
+
+#[derive(Serialize, Deserialize)]
+#[allow(clippy::large_enum_variant)]
+pub enum Event {
+    Render,
+    Poll,
+    Headless,
+    Ui(UiEvent),
+    Link(String),
+    Viewport(f32, f32),
+    Metrics(f32, f32, Edges, f32),
+    Chrome(bool, Option<WindowControls>),
+    DeviceInfo(DeviceInfo),
+    Capabilities(Capabilities),
+    Lifecycle(Lifecycle),
+    NativeFrames(bool),
+    Frame(Duration, Duration),
+    Cloud(Vec<String>),
+    DeviceReply(u64, Result<DeviceValue, DeviceError>),
+    DeviceEvent(u64, DeviceEvent),
+    Notification(NotificationResponse, Option<String>),
+    PushRegistered(Result<PushSubscription, DeviceError>),
+    PushReceived(PushMessage, bool),
+    ActivityToken(ActivityPushToken),
+    CarConnected(bool),
+    CarBack(usize),
+    CarSelect(u64),
+    BackgroundPush(PushMessage),
+    BackgroundTask(String),
+    WidgetAction(WidgetAction),
+    RefreshWidget(String),
+    Cancel(u64),
+}
+
+#[derive(Serialize, Deserialize)]
+pub enum Query {
+    Named(String),
+    Group(NodeId),
+    Fields(NodeId),
+    Across(NodeId),
+    Key(Option<NodeId>, String, Option<CaretEdges>),
+    KeyEvent(Option<NodeId>, KeyEvent),
+    Task(u64),
+}
+
+#[derive(Default, Serialize, Deserialize)]
+pub struct Answer {
+    pub id: Option<u64>,
+    pub fields: Vec<NodeId>,
+    pub yes: bool,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+pub struct Frame {
+    pub patches: Vec<Patch>,
+    pub requests: Vec<PlatformRequest>,
+    pub timer: Option<Duration>,
+    pub wants_frames: bool,
+    pub has_tasks: bool,
+    pub wants_background_time: bool,
+    pub renders: usize,
+    pub task: Option<u64>,
+}
+
+impl Runtime {
+    #[doc(hidden)]
+    pub fn answer(&mut self, query: Query) -> Answer {
+        let mut answer = Answer::default();
+        match query {
+            Query::Named(name) => answer.id = self.node_named(&name),
+            Query::Group(field) => answer.id = self.selection_group(field),
+            Query::Fields(group) => answer.fields = self.selection_group_fields(group),
+            Query::Across(field) => answer.yes = self.takes_text_across(field),
+            Query::Key(id, key, edges) => answer.yes = self.consumes_key(id, &key, edges),
+            Query::KeyEvent(id, event) => answer.yes = self.consumes_key_event(id, &event),
+            Query::Task(id) => answer.yes = self.is_task_running(id),
+        }
+        answer
+    }
+
+    #[doc(hidden)]
+    pub fn present(&mut self, event: Event) -> Frame {
+        let mut task = None;
+        let patches = match event {
+            Event::Render => self.render(),
+            Event::Poll => self.poll(),
+            Event::Ui(event) => self.dispatch(event),
+            Event::Link(path) => self.open_link(&path),
+            Event::Viewport(w, h) => self.set_viewport(w, h),
+            Event::Metrics(w, h, safe, scale) => self.set_window_metrics(w, h, safe, scale),
+            Event::Chrome(fullscreen, controls) => self.set_window_chrome(fullscreen, controls),
+            Event::DeviceInfo(info) => self.set_device_info(info),
+            Event::Capabilities(caps) => self.set_capabilities(caps),
+            Event::Lifecycle(phase) => self.set_lifecycle(phase),
+            Event::Frame(age, interval) => {
+                let now = Instant::now();
+                let timestamp = now.checked_sub(age).unwrap_or(now);
+                self.frame(timestamp, timestamp + interval)
+            }
+            Event::Cloud(keys) => self.cloud_changed(&keys),
+            Event::DeviceReply(id, result) => self.device_reply(id, result),
+            Event::DeviceEvent(id, event) => self.device_event(id, event),
+            Event::Notification(response, link) => self.notification_response(response, link),
+            Event::PushRegistered(result) => self.push_registered(result),
+            Event::PushReceived(push, display) => self.push_received(push, display),
+            Event::ActivityToken(token) => self.activity_push_token(token),
+            Event::CarConnected(connected) => self.car_connected(connected),
+            Event::CarBack(depth) => self.car_back(depth),
+            Event::CarSelect(id) => self.car_select(id),
+            other => {
+                match other {
+                    Event::NativeFrames(native) => self.set_native_frames(native),
+                    Event::Headless => self.poll_headless(),
+                    Event::BackgroundPush(push) => task = self.run_background_push(push),
+                    Event::BackgroundTask(id) => task = self.run_background_task(&id),
+                    Event::WidgetAction(action) => task = Some(self.run_widget_action(action)),
+                    Event::RefreshWidget(kind) => task = self.refresh_widget(&kind),
+                    Event::Cancel(id) => self.cancel_task(id),
+                    _ => unreachable!(),
+                }
+                Vec::new()
+            }
+        };
+        Frame {
+            patches,
+            requests: self.take_requests(),
+            timer: if self.app.executor.has_ready() {
+                Some(Duration::ZERO)
+            } else {
+                self.next_timer()
+                    .map(|t| t.saturating_duration_since(Instant::now()))
+            },
+            wants_frames: self.wants_frames(),
+            has_tasks: self.has_tasks(),
+            wants_background_time: self.wants_background_time(),
+            renders: self.last_render_count(),
+            task,
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub trait Driver {
+    fn step(&mut self, app: &mut App, event: Event) -> Option<Frame>;
+    fn query(&self, query: Query) -> Answer;
+    fn recover(&mut self, app: &mut App) -> Vec<Patch>;
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) struct Session {
+    pub driver: Box<dyn Driver>,
+    pub frame: Frame,
+    pub deadline: Option<Instant>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl App {
+    #[doc(hidden)]
+    pub fn install_driver(&mut self, driver: Box<dyn Driver>) {
+        self.update = Some(Box::new(Session {
+            driver,
+            frame: Frame::default(),
+            deadline: None,
+        }));
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Runtime {
+    pub(crate) fn forward(&mut self, event: Event) -> Frame {
+        let mut session = self.app.update.take().expect("installed driver");
+        task::poll_tasks(&mut self.app);
+        if let Some(mut frame) = session.driver.step(&mut self.app, event) {
+            session.deadline = frame.timer.and_then(|d| Instant::now().checked_add(d));
+            let result = Frame {
+                patches: std::mem::take(&mut frame.patches),
+                task: frame.task,
+                ..Frame::default()
+            };
+            session.frame.requests.append(&mut frame.requests);
+            frame.requests = std::mem::take(&mut session.frame.requests);
+            session.frame = frame;
+            self.app.update = Some(session);
+            task::poll_tasks(&mut self.app);
+            result
+        } else {
+            // A failing event may already have initiated a side effect. Never
+            // replay it against the native application.
+            let mut patches = session.driver.recover(&mut self.app);
+            patches.extend(self.render());
+            Frame {
+                patches,
+                ..Frame::default()
+            }
+        }
+    }
+}

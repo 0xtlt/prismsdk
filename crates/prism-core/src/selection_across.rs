@@ -156,6 +156,7 @@ impl SelectionAcross {
 /// What made an [`EditAcross`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum EditCause {
     /// A typed character ([`EditAcross::text`]).
     Typing,

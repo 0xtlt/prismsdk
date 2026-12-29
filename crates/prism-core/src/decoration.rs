@@ -10,6 +10,7 @@ use crate::style::Color;
 /// Offsets are physical (positive `x` goes right in every language), like
 /// CSS `box-shadow`.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct Shadow {
     /// Horizontal offset, points (positive: to the right).
     pub x: f32,
@@ -98,6 +99,7 @@ pub fn shadow_lg() -> Shadow {
 
 /// How a border's line is drawn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum BorderStyle {
     /// A continuous line (the default).
     #[default]
@@ -133,6 +135,7 @@ impl BorderStyle {
 
 /// The border of one side of a box.
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct BorderSide {
     /// Width, points.
     pub width: f32,
@@ -145,6 +148,7 @@ pub struct BorderSide {
 /// on that side. `left` and `right` are the leading and trailing sides (they
 /// swap in right-to-left languages, like margins).
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct BorderSides {
     /// Top side.
     pub top: Option<BorderSide>,
@@ -174,6 +178,7 @@ impl BorderSides {
 
 /// The geometry of a [`Gradient`].
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum GradientKind {
     /// Along a line at `angle` degrees, the CSS `linear-gradient(<angle>)`
     /// convention on every platform: the angle names the direction the
@@ -200,6 +205,7 @@ pub enum GradientKind {
 
 /// One color of a [`Gradient`].
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct GradientStop {
     /// The color.
     pub color: Color,
@@ -216,6 +222,7 @@ pub struct GradientStop {
 /// solid fill and no stop is no gradient (see [`normalized`](Self::normalized),
 /// which the style builders apply).
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct Gradient {
     /// Linear, radial or conic.
     pub kind: GradientKind,
@@ -503,6 +510,7 @@ impl Color {
 /// Clickable nodes get [`Pointer`](Cursor::Pointer) by default where there is
 /// a pointer (web, macOS, iPad, Linux, Windows, Android with a mouse).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum Cursor {
     /// The platform's arrow.
     Default,

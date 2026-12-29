@@ -38,6 +38,7 @@ pub struct CopiedEvent {
 /// What is on the clipboard (or goes on it): the same content in several
 /// types, the richest first. A type set twice keeps its last data.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct ClipboardItem {
     entries: Vec<(String, Vec<u8>)>,
 }

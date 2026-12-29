@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 /// The Prism checkout this CLI was built from, if it is still there.
-pub(crate) fn default_prism() -> Option<PathBuf> {
+fn default_prism() -> Option<PathBuf> {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     repo.join("crates/prism/Cargo.toml")
         .exists()
@@ -81,7 +81,7 @@ pub fn create(name: &str, prism: Option<PathBuf>) -> Result<(), String> {
     };
     let slug = package.replace('_', "-");
 
-    let files: [(&str, String); 11] = [
+    let files: [(&str, String); 10] = [
         (
             "build.rs",
             "fn main() {\n    // The app binary's link settings (Apple: Swift's rpath, deployment target;\n    // Windows: the WinUI runtime next to it, its manifest, icon and version, no console).\n    prism_build::link_app();\n    // locales/*.json → typed `strings::…` functions, checked at build time.\n    prism_build::translations(\"locales\").fallback(\"en\").generate();\n}\n"
@@ -138,8 +138,7 @@ bundle_id = "dev.prism.{slug}"
 version = "0.1.0"
 # icon = "icon.png"   # 1024×1024 PNG
 # description = "What the app does"
-
-# Optional signed updates for src/logic.rs. See `prism ota --help`.
+# Optional signed app updates: see `prism ota --help`.
 
 # [windows]
 # publisher = "Example Ltd"  # the executable's CompanyName
@@ -165,10 +164,6 @@ version = "0.1.0"
         // The app lives in its library: Android loads it as a shared library.
         ("src/lib.rs", LIB_RS.replace("{title}", &title)),
         (
-            "src/logic.rs",
-            "pub fn advance(count: i64) -> i64 {\n    count.saturating_add(1)\n}\n".to_string(),
-        ),
-        (
             "src/main.rs",
             format!(
                 "fn main() {{\n    {}::run();\n}}\n",
@@ -178,7 +173,7 @@ version = "0.1.0"
         (
             "mise.toml",
             r#"[tools]
-rust = { version = "1.99", targets = "aarch64-apple-darwin,aarch64-apple-ios,aarch64-apple-ios-sim,aarch64-linux-android,wasm32-unknown-unknown" }
+rust = { version = "1.99", targets = "aarch64-apple-darwin,aarch64-apple-ios,aarch64-apple-ios-sim,aarch64-linux-android,wasm32-wasip1" }
 # Android: java = "temurin-21", android-sdk = "23.0", "cargo:cargo-ndk" = "4.1.2" (see Prism's README)
 
 [tasks]
@@ -211,8 +206,6 @@ windows = "prism dev windows"
 const LIB_RS: &str = r#"use prism::prelude::*;
 use prism::ui::{self, Theme};
 
-prism::logic!(logic);
-
 /// One function per key of locales/*.json (a typo is a compile error).
 mod strings {
     prism::include_strings!();
@@ -224,7 +217,6 @@ pub fn run() {
         .title("{title}")
         .assets(concat!(env!("CARGO_MANIFEST_DIR"), "/assets"))
         .run(|cx| {
-            logic::start_updates(cx);
             cx.set_translations(strings::translations());
             Router::new()
                 .route("/", |cx, _| cx.new_entity(|_| Home::default()))
@@ -247,9 +239,7 @@ impl Render for Home {
                 ui::card()
                     .child(ui::heading(strings::hello(cx)))
                     .child(text(strings::taps(cx, self.count)).text_color(t.muted))
-                    .child(ui::button(strings::tap(cx)).on_click(cx.listener(|this, _, _| {
-                        this.count = logic::advance(this.count);
-                    }))),
+                    .child(ui::button(strings::tap(cx)).on_click(cx.listener(|this, _, _| this.count += 1))),
             ),
         )
     }

@@ -97,6 +97,7 @@ impl WebRequest {
 
 /// Where [`App::open_url_in`] opens a URL.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum UrlTarget {
     /// The web: this tab for a URL of the page's origin, a new tab otherwise.
     /// Natively: the system (browser, mail, another app).
@@ -302,6 +303,7 @@ impl crate::AsyncApp {
 /// A cookie's `SameSite` attribute: when the browser sends it with requests
 /// started by another site.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum SameSite {
     /// Only with requests from the site itself.
     Strict,
@@ -344,6 +346,7 @@ impl SameSite {
 /// );
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct Cookie {
     name: String,
     value: String,

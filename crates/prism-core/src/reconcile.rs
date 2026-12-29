@@ -67,6 +67,7 @@ pub type IdSet<K> = HashSet<K, std::hash::BuildHasherDefault<IdHasher>>;
 
 /// What backends need to know about the environment to render.
 #[derive(Clone, Debug, PartialEq, Default)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct RenderEnvironment {
     /// BCP 47 tag (`lang` attribute on the web).
     pub lang: String,
@@ -93,6 +94,7 @@ pub struct RenderEnvironment {
 #[derive(Clone, Debug, PartialEq)]
 // Styles are the big variant; patches are short-lived.
 #[allow(clippy::large_enum_variant)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum Patch {
     /// Which swipe directions a node listens to.
     SetSwipe {
@@ -541,6 +543,7 @@ pub enum Patch {
 
 /// An event reported by a backend.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum UiEvent {
     /// A button or clickable view was activated.
     Click(NodeId),

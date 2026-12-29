@@ -53,8 +53,7 @@ use std::path::{Path, PathBuf};
 /// SDK runtime next to the executable, and in it the manifest, the icon and
 /// the version information (`PRISM_ICON`, `PRISM_APP_NAME`…, which `prism`
 /// sets from `Prism.toml`), with the GUI subsystem for release builds (no
-/// console window): see [`winappsdk::link_app`]. Also selects generated logic
-/// when the Prism CLI builds an app with signed updates enabled.
+/// console window): see [`winappsdk::link_app`]. No-op on other targets.
 ///
 /// Prism's backends cannot add these themselves: Cargo applies a build
 /// script's `rustc-link-arg` only to the package that printed it. Without
@@ -62,17 +61,6 @@ use std::path::{Path, PathBuf};
 /// where Swift Concurrency is an `@rpath` library the app does not ship, and
 /// the app stops at launch. See [`prism_apple_build::link_app`].
 pub fn link_app() {
-    // Only the app being built by the CLI may include its generated logic.
-    // Direct Cargo builds use the ordinary Rust module.
-    println!("cargo:rustc-check-cfg=cfg(prism_updates)");
-    println!("cargo:rerun-if-env-changed=PRISM_OTA_PACKAGE");
-    println!("cargo:rerun-if-env-changed=PRISM_OTA_HOST");
-    if std::env::var("PRISM_OTA_PACKAGE")
-        .ok()
-        .is_some_and(|p| std::env::var("CARGO_PKG_NAME").as_deref() == Ok(p.as_str()))
-    {
-        println!("cargo:rustc-cfg=prism_updates");
-    }
     prism_apple_build::link_app();
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         winappsdk::link_app();

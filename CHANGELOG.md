@@ -9,11 +9,11 @@ bumps the minor version). Every crate of the workspace shares one version.
 
 ### Added
 
-- Experimental signed updates for pure Rust functions. Projects from
-  `prism new` include `src/logic.rs`. Opt in with `prism ota init`, then
-  compile and sign fixes from that file with `prism ota build`. The app
-  keeps native rendering, state and worker threads and rolls back a failed
-  update. The `ota` feature also exposes typed handlers for custom validation.
+- Experimental signed app updates. Enable the project once with
+  `prism ota init`. The CLI builds multi-file Rust fixes from the regular
+  Cargo binary with `prism ota build`. The installed app verifies the
+  package, stages it for a cold launch and recovers from failed updates.
+  A lower-level API supports individual handlers with explicit validation.
 
 ## 0.7.5 (2026-12-16)
 

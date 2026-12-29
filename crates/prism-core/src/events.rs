@@ -8,6 +8,7 @@
 
 /// A position in an element, in points from its top-left corner.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct Point {
     /// Distance from the element's left edge.
     pub x: f32,
@@ -24,6 +25,7 @@ impl Point {
 
 /// What happened to the pointer over an element.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum PointerPhase {
     /// It came over the element.
     Enter,
@@ -57,6 +59,7 @@ impl PointerPhase {
 /// The pointer (mouse, trackpad, pen, a finger while it touches) over an
 /// element: [`Div::on_pointer_move`](crate::Div::on_pointer_move).
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct PointerEvent {
     /// Entered, moved or left.
     pub phase: PointerPhase,
@@ -71,6 +74,7 @@ pub struct PointerEvent {
 /// scroll offset; subtract the scroll view's offset (`on_scroll`) for the
 /// position on screen. Transforms (`offset`, animations) are not included.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct Rect {
     /// Left edge.
     pub x: f32,
@@ -170,6 +174,7 @@ pub struct FileDropEvent {
 /// Why files dropped on a drop target did not reach the app (#290).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum DropError {
     /// None of the files is of a type the target takes.
     NotAccepted,
@@ -228,6 +233,7 @@ pub struct DropErrorEvent {
 
 /// Where a drag is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum DragPhase {
     /// The pointer went down on the element and moved past the platform's
     /// slop: the drag starts.
@@ -270,6 +276,7 @@ impl DragPhase {
 /// that moment; `translation` is how far it moved since. Moving the
 /// element while it is dragged (drag to reorder) does not change them.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct DragEvent {
     /// Started, moved, ended or cancelled.
     pub phase: DragPhase,
@@ -289,6 +296,7 @@ pub struct DragEvent {
 /// A mouse button (#136): which one drags ([`DragEvent::button`]) and which
 /// ones may start a drag ([`Div::drag_buttons`](crate::Div::drag_buttons)).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum PointerButton {
     /// The main button (left, or right for left-handed setups), a finger,
     /// a pen.
@@ -388,6 +396,7 @@ impl DragPayload {
 
 /// What follows the pointer while a [`DragPayload`] is dragged (#251).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum DragPreview {
     /// A see-through picture of the dragged element, held where it was
     /// grabbed.
@@ -443,6 +452,7 @@ pub struct DropEvent {
 /// The drop target a backend found under a dragged payload (#251):
 /// `UiEvent::PayloadDrag`.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct DropPoint {
     /// The target, the innermost node under the pointer that accepts the
     /// payload's kind (not the dragged element or what is inside it).
@@ -453,6 +463,7 @@ pub struct DropPoint {
 
 /// Modifier keys held during a key press.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct Modifiers {
     /// Shift.
     pub shift: bool,
@@ -519,6 +530,7 @@ impl Modifiers {
 /// `"MediaPlayPause"`, and `"Escape"` for Menu / Back when the app listens
 /// for it; an Android D-pad its arrows and `"Enter"`.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct KeyEvent {
     /// The key's name (see above).
     pub key: String,
@@ -545,6 +557,7 @@ pub struct KeyEvent {
 /// on its first or last visual line (wrapping included). All `false` while
 /// text is selected: the key then acts on the selection.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct CaretEdges {
     /// Before the first character.
     pub start: bool,
@@ -799,6 +812,7 @@ pub mod pointer_mask {
 /// Where a trackpad gesture is: [`WheelEvent::phase`],
 /// [`MagnifyEvent::phase`] (#133).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum GesturePhase {
     /// No gesture: a mouse wheel's notch, or a platform that does not say
     /// (the web).
@@ -844,6 +858,7 @@ impl GesturePhase {
 /// The mouse wheel turned or two fingers scrolled on a trackpad over an
 /// element: [`Div::on_wheel`](crate::Div::on_wheel) (#133).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct WheelEvent {
     /// How far to scroll, in points, like the web's `deltaX` / `deltaY`:
     /// positive `y` scrolls down (toward the end), positive `x` toward the
@@ -864,6 +879,7 @@ pub struct WheelEvent {
 /// Two fingers pinched over an element: [`Div::on_magnify`](crate::Div::on_magnify)
 /// (#133). Browsers report a trackpad pinch as Ctrl + wheel: it arrives here.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct MagnifyEvent {
     /// How much to scale by since the previous event: above 1 zooms in.
     /// Multiply the zoom by it, around [`position`](Self::position).

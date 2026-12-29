@@ -41,6 +41,7 @@ use crate::spans::Span;
 /// );
 /// ```
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct ClipboardContent {
     text: String,
     html: Option<String>,
@@ -244,6 +245,7 @@ impl CopyEvent {
 /// text is inserted over the selection as usual.
 #[derive(Clone, Debug, Default, PartialEq)]
 #[non_exhaustive]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct PasteEvent {
     /// The selection the paste replaces, in characters (a caret: where it
     /// lands).

@@ -30,6 +30,7 @@ use crate::task::{AsyncApp, TaskHandle};
 
 /// Where the app is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum Lifecycle {
     /// On screen, receiving input.
     #[default]
@@ -43,6 +44,7 @@ pub enum Lifecycle {
 
 /// What kind of background work a task does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum BackgroundKind {
     /// Short (iOS gives about 30 s): refresh content, sync a little data.
     Refresh,
@@ -59,6 +61,7 @@ pub enum BackgroundKind {
 /// A periodic task the platform runs when it sees fit, even if the app was
 /// not running.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct BackgroundTask {
     /// Short id (`sync`). On iOS the full identifier is `<bundle id>.<id>`.
     pub id: String,

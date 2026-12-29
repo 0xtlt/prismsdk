@@ -10,6 +10,9 @@
 //! ```
 
 pub mod oauth;
+#[doc(hidden)]
+#[cfg(all(feature = "ota", target_os = "wasi"))]
+pub mod portable;
 
 use std::io::Read;
 use std::time::Duration;
@@ -17,6 +20,7 @@ use std::time::Duration;
 use prism_core::{AsyncApp, Background};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum Method {
     Get,
     Post,
@@ -27,6 +31,7 @@ pub enum Method {
 
 /// Which redirects a [`Request`] follows (#250).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum Redirects {
     /// None: a redirect is the response.
     None,
@@ -48,6 +53,7 @@ impl Default for Redirects {
 /// harmless headers (`Content-Type`, `Accept`…), the body's size, the URL
 /// without its query (S34).
 #[derive(Clone)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct Request {
     pub method: Method,
     pub url: String,
@@ -524,6 +530,7 @@ fn with_headers<B>(
 /// header values only for harmless headers (`Content-Type`…), and the
 /// body's size (a token endpoint's answer holds tokens).
 #[derive(Clone)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct Response {
     pub status: u16,
     pub headers: Vec<(String, String)>,
@@ -557,6 +564,7 @@ impl Response {
 
 /// A network-level failure (DNS, TLS, timeout…).
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct Error(pub String);
 
 impl std::fmt::Display for Error {
@@ -574,6 +582,11 @@ pub trait Fetch {
 
 impl Fetch for AsyncApp {
     fn fetch(&self, request: Request) -> Background<Result<Response, Error>> {
+        #[cfg(all(feature = "ota", target_os = "wasi"))]
+        {
+            portable::fetch(request, |result| result)
+        }
+        #[cfg(not(all(feature = "ota", target_os = "wasi")))]
         self.background(move || request.send_blocking())
     }
 }
@@ -596,6 +609,31 @@ impl FetchStream for AsyncApp {
         request: Request,
         on_chunk: impl FnMut(&[u8], Progress) -> bool + Send + 'static,
     ) -> Background<Result<ResponseHead, Error>> {
+        #[cfg(all(feature = "ota", target_os = "wasi"))]
+        {
+            let mut on_chunk = on_chunk;
+            portable::fetch(request, move |result| {
+                let Response {
+                    status,
+                    headers,
+                    body,
+                } = result?;
+                let received = body.len() as u64;
+                if !body.is_empty()
+                    && !on_chunk(
+                        &body,
+                        Progress {
+                            received,
+                            total: Some(received),
+                        },
+                    )
+                {
+                    return Err(Error("download cancelled".into()));
+                }
+                Ok(ResponseHead { status, headers })
+            })
+        }
+        #[cfg(not(all(feature = "ota", target_os = "wasi")))]
         self.background(move || request.send_stream_blocking(on_chunk))
     }
 }

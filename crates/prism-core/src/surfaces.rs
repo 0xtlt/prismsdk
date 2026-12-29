@@ -33,6 +33,7 @@ use crate::widget_links::{Signer, WidgetLinks};
 
 /// What the running platform can show outside the app window.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct Capabilities {
     /// Home-screen / desktop widgets (`cx.register_widget`).
     pub widgets: bool,
@@ -104,6 +105,7 @@ pub struct Capabilities {
 /// Work the app asked the platform to do. Backends drain these with
 /// [`Runtime::take_requests`](crate::Runtime::take_requests).
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum PlatformRequest {
     /// Re-rendered snapshots of every registered widget.
     ReloadWidgets(Vec<WidgetSnapshot>),
@@ -202,6 +204,7 @@ pub trait PlatformServices {
 /// A static, serializable node: an element tree without closures, rendered
 /// by platforms that cannot run the app (WidgetKit, ActivityKit, Android…).
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct SNode {
     /// View, text, image, progress bar or timer.
     pub kind: NodeKind,
@@ -800,6 +803,7 @@ pub fn json_str(s: &str) -> String {
 
 /// Widget sizes (WidgetKit families; Android gives each a size in dp).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum WidgetFamily {
     /// Small square (`systemSmall`).
     Small,
@@ -846,6 +850,7 @@ type WidgetRefresh = Rc<
 /// Android. Each time, the widget's [`refresh`](Widget::refresh) hook runs
 /// (when it has one), then the widget is drawn again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum WidgetReload {
     /// Only when the app reloads its widgets ([`App::reload_widgets`]).
     /// WidgetKit's `.never`.
@@ -1376,6 +1381,7 @@ impl WidgetParameter {
 
 /// One choice of a [`WidgetParameter`].
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct WidgetOption {
     /// Stable identifier, the value in [`WidgetConfig`] (`"1"`).
     pub id: String,
@@ -1396,6 +1402,7 @@ impl WidgetOption {
 /// The values chosen for one instance of a configurable widget: an option id
 /// per parameter id.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct WidgetConfig {
     /// Sorted by parameter id.
     values: Vec<(String, String)>,
@@ -1472,6 +1479,7 @@ impl WidgetConfig {
 
 /// A widget's content for each family, as JSON snapshots.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct WidgetSnapshot {
     /// The widget's [`Widget::kind`].
     pub kind: String,
@@ -1501,6 +1509,7 @@ pub struct WidgetSnapshot {
 /// A widget drawn ahead for an instant ([`Widget::ahead`]): the system shows
 /// it from `at` on.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct WidgetEntry {
     /// From when this drawing is shown.
     pub at: SystemTime,
@@ -1630,6 +1639,7 @@ impl WidgetSnapshot {
 /// ([`Div::widget_action`](crate::Div::widget_action)), handled by
 /// [`App::on_widget_action`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct WidgetAction {
     /// The kind of the widget (or Live Activity) that was tapped.
     pub kind: String,
@@ -1798,10 +1808,12 @@ impl App {
 
 /// Identifies a running Live Activity ([`App::start_activity`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct ActivityId(pub u64);
 
 /// The rendered regions of a Live Activity.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct ActivityContent {
     /// Lock screen and notification banner presentation.
     pub lock_screen: Option<SNode>,
@@ -2058,6 +2070,7 @@ impl Activity {
 
 /// A local notification, optionally opening a deep link when tapped.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct Notification {
     /// Re-using an id replaces the pending/delivered notification.
     pub id: String,
@@ -2084,6 +2097,7 @@ pub struct Notification {
 /// A button on a notification. Choosing it calls the app's
 /// [`App::on_notification_response`] handler (and opens `link`, if any).
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct NotificationAction {
     /// Reported as [`NotificationResponse::action`].
     pub id: String,
@@ -2136,6 +2150,7 @@ impl NotificationAction {
 
 /// What the user did with a notification.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct NotificationResponse {
     /// The notification's id.
     pub id: String,

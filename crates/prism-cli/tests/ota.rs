@@ -1,5 +1,6 @@
-//! Exercise the real CLI and the *already built* app. The second version of
-//! src/logic.rs must never be linked into the native executable.
+//! Build the native host once. All subsequent launches use a detached copy.
+//! The application spans a router, screens, a private async method and a
+//! nested module. No source file or annotation is reserved for updates.
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
@@ -7,64 +8,114 @@ use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 
-const LOGIC: &str = r#"
-#[derive(Debug, PartialEq)]
-pub enum Notice { Cancelled, Retry }
-pub struct Outcome { pub cancelled: bool }
-pub fn notice(outcome: &Outcome) -> Notice {
-    if outcome.cancelled { Notice::Retry } else { Notice::Retry }
+const APP: &str = r#"
+use prism::prelude::*;
+mod account;
+mod sign_in;
+pub fn root(cx: &mut App) -> Entity<Router> {
+    Router::new()
+        .route("/", |cx, _| cx.new_entity(|_| sign_in::Form::new()))
+        .route("/account", |cx, _| cx.new_entity(|_| account::Account))
+        .build(cx)
 }
-pub fn retry_delay(attempt: u32, limit: u32) -> u32 {
-    attempt.min(limit)
-}
-pub fn hint(status: &str, steps: &[u32]) -> String {
-    format!("{}:{}", status, steps.len())
+pub fn run() {
+    Application::new().run(root);
 }
 "#;
 
-const HOST: &str = r#"
-prism::logic!(logic);
+const FORM: &str = r#"
+use prism::prelude::*;
+use prism::http::{Fetch, Request};
+mod policy;
+pub struct Form { taps: u32 }
+impl Form {
+    pub fn new() -> Self { Self { taps: 0 } }
+    async fn submit(cx: prism::AsyncApp, url: &str) {
+        let response = cx.fetch(Request::get(url)).await.unwrap();
+        if policy::accepted(response.status) {
+            cx.update(|app| {
+                app.storage().set("signed-in", "yes");
+                app.navigate("/account");
+            });
+        }
+    }
+}
+impl Render for Form {
+    fn render(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        screen("Login").child(div()
+            .child(text(format!("Sign in {}", self.taps)))
+            .child(button("Count").id("count").on_click(cx.listener(|me, _, _| me.taps += 1)))
+            .child(button("Continue").id("submit").on_click(cx.listener(|_, _, cx| {
+                cx.spawn(async move |_, cx| Form::submit(cx, "ENDPOINT").await);
+            }))))
+    }
+}
+"#;
 
-pub fn run() {
-    use logic::{notice, Notice, Outcome, retry_delay};
-    assert_eq!(notice(&Outcome { cancelled: true }), Notice::Retry);
-    assert_eq!(logic::hint("annulé", &[3, 5]), "annulé:2");
-    assert_eq!(retry_delay(2, 5), 2);
-    let Ok(mode) = std::env::var("PRISM_TEST_CHECK") else { return };
-    prism::set_background_threads(1);
-    let init: prism::AppInit = std::sync::Arc::new(|cx| {
-        logic::start_updates(cx);
-    });
-    let mut rt = prism::Runtime::with_options(&init, prism::RuntimeOptions {
+const ACCOUNT: &str = r#"
+use prism::prelude::*;
+pub struct Account;
+impl Render for Account {
+    fn render(&mut self, _: &mut Context<Self>) -> impl IntoElement {
+        screen("Account").child(text("Old account").id("account"))
+    }
+}
+"#;
+
+// This test adapter replaces the OS's GUI loop on the runner. The WASI
+// package is built from the unmodified main() created by prism new.
+const TEST_BACKEND: &str = r#"
+fn main() {
+    use prism::{Patch, Runtime, RuntimeOptions, UiEvent};
+    let Ok(mode) = std::env::var("TEST_MODE") else { return };
+    let init = prism::ota::app::wrap(std::sync::Arc::new(|cx| {
+        let root = ota_login::root(cx);
+        cx.set_root(root);
+    }));
+    let mut rt = Runtime::with_options(&init, RuntimeOptions {
         data_dir: Some(std::env::current_dir().unwrap().join("data")),
+        viewport: Some((390., 844.)),
+        platform: Some(prism::Platform::Ios),
         ..Default::default()
     });
-    rt.render_settled(std::time::Duration::from_secs(10));
-    if mode == "untouched" {
-        assert_eq!(notice(&Outcome { cancelled: true }), Notice::Retry);
+    let text_is = |patches: &[Patch], want: &str| {
+        patches.iter().any(|p| matches!(p, Patch::SetText { text, .. } if text == want))
+    };
+    let settle = std::time::Duration::from_secs(15);
+    let initial = rt.render_settled(settle);
+    let label = match mode.as_str() {
+        "native" => "Sign in 0",
+        "trap" => "Broken 0",
+        _ => "Bonjour 0",
+    };
+    assert!(text_is(&initial, label), "expected {label} at launch");
+    let count = rt.node_named("count").unwrap();
+    let patches = rt.dispatch(UiEvent::Click(count));
+    if mode == "trap" {
+        assert!(text_is(&patches, "Bonjour 0"), "restore previous without replaying click");
+        assert_eq!(rt.app.storage().get("partial"), None);
         return;
     }
-    if mode == "trap" {
-        // A failed pure calculation uses the native answer for this
-        // invocation. Further calls use the previously confirmed module.
-        assert_eq!(retry_delay(2, 5), 2);
+    let next = if mode == "native" { "Sign in 1" } else { "Bonjour 2" };
+    assert!(text_is(&patches, next), "expected {next} after click");
+    if mode == "offline" {
+        return;
     }
-    assert_eq!(notice(&Outcome { cancelled: true }), Notice::Cancelled);
-    assert_eq!(notice(&Outcome { cancelled: false }), Notice::Retry);
-    assert_eq!(logic::hint("annulé", &[3, 5]), "annulé:3");
-    std::thread::scope(|s| {
-        for i in 1..=4 {
-            s.spawn(move || assert_eq!(retry_delay(i, 5), (i * 2).min(5)));
-        }
-    });
-    // Drain queued writes in the single-worker FIFO before process exit.
-    rt.app.spawn(async |cx| cx.background(|| ()).await);
-    rt.render_settled(std::time::Duration::from_secs(10));
+    let submit = rt.node_named("submit").unwrap();
+    let mut patches = rt.dispatch(UiEvent::Click(submit));
+    patches.extend(rt.render_settled(settle));
+    if mode == "native" {
+        assert!(rt.node_named("account").is_none());
+    } else {
+        assert!(text_is(&patches, "Bienvenue"));
+        assert!(rt.node_named("account").is_some());
+        assert_eq!(rt.app.storage().get("signed-in").as_deref(), Some("yes"));
+    }
 }
 "#;
 
 #[test]
-#[ignore = "mise run test-ota builds a native app and a Rust correction"]
+#[ignore = "mise run test-ota builds a native app and whole Rust updates"]
 fn same_source_signed_update() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path().join("ota_login");
@@ -82,7 +133,7 @@ fn same_source_signed_update() {
             .current_dir(root)
             .args(args)
             .env("CARGO_TARGET_DIR", &target)
-            .env_remove("PRISM_TEST_CHECK")
+            .env_remove("TEST_MODE")
             .env_remove("PRISM_FLAVOR")
             .output()
             .unwrap();
@@ -98,6 +149,18 @@ fn same_source_signed_update() {
         &["new", "ota_login", "--prism", repo.to_str().unwrap()],
     );
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    // Avoid a display, GTK and other platform build dependencies on CI.
+    let cargo = app.join("Cargo.toml");
+    let manifest = fs::read_to_string(&cargo)
+        .unwrap()
+        .replace("native = [\"prism/native\"]", "native = []");
+    fs::write(&cargo, &manifest).unwrap();
+    fs::copy(repo.join("Cargo.lock"), app.join("Cargo.lock")).unwrap();
+    let source = app.join("src");
+    let main = fs::read(source.join("main.rs")).unwrap();
+    let lib = fs::read(source.join("lib.rs")).unwrap();
     cli(
         &app,
         &[
@@ -106,17 +169,15 @@ fn same_source_signed_update() {
             "--key",
             "../test.der",
             "--url",
-            &format!("http://{}/latest", listener.local_addr().unwrap()),
+            &format!("{base}/latest"),
         ],
     );
-    // Exercise the generated module in the same Runtime as the backends
-    // without depending on GTK, a display, or a particular operating system.
-    let cargo = app.join("Cargo.toml");
-    let manifest = fs::read_to_string(&cargo)
-        .unwrap()
-        .replace("native = [\"prism/native\"]", "native = []");
-    fs::write(cargo, manifest).unwrap();
-    fs::copy(repo.join("Cargo.lock"), app.join("Cargo.lock")).unwrap();
+    let setup = fs::read(app.join("Prism.toml")).unwrap();
+    assert_eq!(fs::read(source.join("main.rs")).unwrap(), main);
+    assert_eq!(fs::read(source.join("lib.rs")).unwrap(), lib);
+    assert_eq!(fs::read_to_string(&cargo).unwrap(), manifest);
+    assert!(!source.join("logic.rs").exists());
+
     let platform = if cfg!(target_os = "linux") {
         "linux"
     } else if cfg!(windows) {
@@ -124,8 +185,6 @@ fn same_source_signed_update() {
     } else {
         "macos"
     };
-    // The Rust sources from prism new must work with just ota init. A
-    // metadata query lets this run even on machines without a GUI.
     let example = Command::new(env!("CARGO_BIN_EXE_prism"))
         .current_dir(&app)
         .args(["run", platform])
@@ -140,23 +199,49 @@ fn same_source_signed_update() {
         String::from_utf8_lossy(&example.stderr)
     );
     assert!(String::from_utf8_lossy(&example.stdout).contains("assets"));
-    fs::write(app.join("src/logic.rs"), LOGIC).unwrap();
-    fs::write(app.join("src/lib.rs"), HOST).unwrap();
+
+    let form = FORM.replace("ENDPOINT", &format!("{base}/login"));
+    fs::create_dir(source.join("sign_in")).unwrap();
+    fs::write(source.join("lib.rs"), APP).unwrap();
+    fs::write(source.join("sign_in/mod.rs"), &form).unwrap();
+    fs::write(
+        source.join("sign_in/policy.rs"),
+        "pub(super) fn accepted(status: u16) -> bool { status == 204 }",
+    )
+    .unwrap();
+    fs::write(source.join("account.rs"), ACCOUNT).unwrap();
+    fs::write(source.join("main.rs"), TEST_BACKEND).unwrap();
     cli(&app, &["run", platform]);
-    let binary = target
-        .join("debug")
-        .join(format!("ota_login{}", std::env::consts::EXE_SUFFIX));
     let installed = dir
         .path()
         .join(format!("installed{}", std::env::consts::EXE_SUFFIX));
-    fs::copy(&binary, &installed).unwrap();
-
-    let fix = LOGIC
-        .replace("cancelled { Notice::Retry", "cancelled { Notice::Cancelled")
-        .replace("steps.len()", "steps.len() + 1")
-        .replace("attempt.min", "attempt.saturating_mul(2).min");
-    let build = |revision: &str, body: &str| {
-        fs::write(app.join("src/logic.rs"), body).unwrap();
+    fs::copy(
+        target
+            .join("debug")
+            .join(format!("ota_login{}", std::env::consts::EXE_SUFFIX)),
+        &installed,
+    )
+    .unwrap();
+    fs::write(source.join("main.rs"), &main).unwrap();
+    // Ordinary edits, including a new private generic helper.
+    let fix = form
+        .replace("Sign in", "Bonjour")
+        .replace("taps += 1", "taps += 2");
+    fs::write(source.join("sign_in/mod.rs"), &fix).unwrap();
+    fs::write(
+        source.join("sign_in/policy.rs"),
+        r#"
+        fn same<T: PartialEq>(actual: &T, expected: &T) -> bool { actual == expected }
+        pub(super) fn accepted(status: u16) -> bool { same(&status, &200) }
+    "#,
+    )
+    .unwrap();
+    fs::write(
+        source.join("account.rs"),
+        ACCOUNT.replace("Old account", "Bienvenue"),
+    )
+    .unwrap();
+    let build = |revision: &str| {
         let path = cli(
             &app,
             &[
@@ -168,60 +253,83 @@ fn same_source_signed_update() {
                 "../test.der",
             ],
         );
+        assert_eq!(fs::read(app.join("Prism.toml")).unwrap(), setup);
         fs::read(path.trim()).unwrap()
     };
     let run = |mode: &str| {
         let status = Command::new(&installed)
-            .env("PRISM_TEST_CHECK", mode)
+            .env("TEST_MODE", mode)
             .current_dir(dir.path())
             .status()
             .unwrap();
         assert!(status.success(), "installed app, mode {mode}");
     };
-    let check = |packet: Vec<u8>, mode: &str| {
-        let socket = listener.try_clone().unwrap();
-        let server = std::thread::spawn(move || {
-            let (mut client, _) = socket.accept().unwrap();
-            client
-                .set_read_timeout(Some(Duration::from_secs(10)))
-                .unwrap();
-            let mut lines = BufReader::new(&client).lines();
-            assert_eq!(lines.next().unwrap().unwrap(), "GET /latest HTTP/1.1");
-            for line in lines {
-                if line.unwrap().is_empty() {
-                    break;
+    let check = |packet: &[u8], mode: &str| {
+        std::thread::scope(|scope| {
+            let server = scope.spawn(|| {
+                let paths: &[&str] = if mode == "trap" {
+                    &["latest"]
+                } else {
+                    &["latest", "login"]
+                };
+                for path in paths {
+                    let deadline = std::time::Instant::now() + Duration::from_secs(25);
+                    let (mut client, _) = loop {
+                        match listener.accept() {
+                            Ok(pair) => break pair,
+                            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                                assert!(
+                                    std::time::Instant::now() < deadline,
+                                    "timed out waiting for {path}"
+                                );
+                                std::thread::sleep(Duration::from_millis(5));
+                            }
+                            Err(e) => panic!("accept: {e}"),
+                        }
+                    };
+                    client.set_nonblocking(false).unwrap();
+                    client
+                        .set_read_timeout(Some(Duration::from_secs(15)))
+                        .unwrap();
+                    let mut lines = BufReader::new(&client).lines();
+                    assert_eq!(
+                        lines.next().unwrap().unwrap(),
+                        format!("GET /{path} HTTP/1.1")
+                    );
+                    for line in lines {
+                        if line.unwrap().is_empty() {
+                            break;
+                        }
+                    }
+                    let data = if *path == "latest" { packet } else { b"ok" };
+                    write!(
+                        client,
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        data.len()
+                    )
+                    .unwrap();
+                    client.write_all(data).unwrap();
                 }
-            }
-            write!(
-                client,
-                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                packet.len()
-            )
-            .unwrap();
-            client.write_all(&packet).unwrap();
+            });
+            run(mode);
+            server.join().unwrap();
         });
-        run(mode);
-        server.join().unwrap();
     };
-
-    let packet = build("1", &fix);
+    let packet = build("1");
     let mut damaged = packet.clone();
     damaged[99] ^= 1;
-    check(damaged, "untouched");
-    check(
-        build(
-            "2",
-            &fix.replace("Cancelled, Retry", "Cancelled, Retry, Busy"),
-        ),
-        "untouched",
+    check(&damaged, "native");
+    check(&packet, "native"); // Staged on the installed native binary.
+    check(&packet, "fixed"); // Activated on cold start. A replay is ignored.
+    let broken = fix.replace("Bonjour", "Broken").replace(
+        "|me, _, _| me.taps += 2",
+        "|_, _, cx| { cx.storage().set(\"partial\", \"bad\"); panic!(\"bad edit\") }",
     );
-    check(packet, "fixed");
-    let broken = build(
-        "3",
-        &fix.replace("attempt.saturating_mul(2).min(limit)", "panic!()"),
-    );
-    check(broken.clone(), "trap");
-    check(broken, "quarantined");
+    fs::write(source.join("sign_in/mod.rs"), broken).unwrap();
+    let trial = build("2");
+    check(&trial, "fixed");
+    check(&trial, "trap");
+    check(&trial, "fixed"); // No reactivation of the retired revision.
     drop(listener);
     run("offline");
 }

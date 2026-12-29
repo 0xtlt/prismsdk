@@ -164,6 +164,7 @@ impl PurchaseOutcome {
 
 /// A purchase to make ([`AsyncApp::purchase_with`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct Purchase {
     /// The product's id.
     pub product: String,

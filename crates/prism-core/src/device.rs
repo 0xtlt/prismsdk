@@ -43,6 +43,7 @@ use crate::task::AsyncApp;
 
 /// Something the user must allow.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum Permission {
     /// While the app is in use.
     Location,
@@ -92,6 +93,7 @@ impl Permission {
 
 /// Whether a [`Permission`] is granted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum PermissionState {
     /// Not asked yet: `request_permission` shows the system prompt.
     #[default]
@@ -137,6 +139,7 @@ impl PermissionState {
 
 /// A position on Earth.
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct Location {
     /// Degrees, north positive.
     pub latitude: f64,
@@ -156,6 +159,7 @@ pub struct Location {
 
 /// One motion sample.
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct Motion {
     /// Acceleration the user gives the device, in g (gravity removed).
     pub acceleration: [f64; 3],
@@ -169,6 +173,7 @@ pub struct Motion {
 
 /// A file the user picked (photo, image…), copied where the app can read it.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct PickedFile {
     /// Usable with `picture(path)` and `std::fs` natively; a URL on the web.
     pub path: String,
@@ -182,6 +187,7 @@ pub struct PickedFile {
 
 /// Options for [`AsyncApp::pick_images`].
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct PickImages {
     /// Maximum number of images (0 = no limit).
     pub limit: u32,
@@ -219,6 +225,7 @@ impl PickImages {
 
 /// Options for [`AsyncApp::pick_folder`] (#225).
 #[derive(Clone, Debug, PartialEq, Default)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct PickFolder {
     /// The picker's prompt (macOS, Linux): "Import".
     pub title: Option<String>,
@@ -284,6 +291,7 @@ impl PickedFolder {
 
 /// Options for [`AsyncApp::pick_files`]: which files, and how many.
 #[derive(Clone, Debug, PartialEq, Default)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct PickFiles {
     /// Accepted types: MIME types (`"image/*"`, `"application/pdf"`) or
     /// extensions (`".csv"`). Empty: any file.
@@ -397,6 +405,7 @@ impl PickedFile {
 
 /// A haptic feedback pattern (`UIFeedbackGenerator` styles on iOS).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum Haptic {
     /// A selection changed (a picker tick).
     Selection,
@@ -431,6 +440,7 @@ impl Haptic {
 
 /// Content for the system share sheet.
 #[derive(Clone, Debug, PartialEq, Default)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct Share {
     /// Text to share.
     pub text: Option<String>,
@@ -471,6 +481,7 @@ impl Share {
 /// #210): bytes it has in memory (fetched with a token, generated) or a
 /// file of its own (in its cache or data directory).
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct SaveFile {
     /// What is saved.
     pub source: SaveSource,
@@ -482,6 +493,7 @@ pub struct SaveFile {
 
 /// What a [`SaveFile`] holds.
 #[derive(Clone, PartialEq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum SaveSource {
     /// Bytes in memory.
     Bytes(Vec<u8>),
@@ -628,6 +640,7 @@ pub struct SavedFile {
 
 /// How precise a location must be (precision costs battery and time).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum Accuracy {
     /// About a kilometer.
     Coarse,
@@ -640,6 +653,7 @@ pub enum Accuracy {
 
 /// A call the app makes; backends answer with [`App::device_reply`].
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum DeviceCall {
     /// The permission's current state, without prompting.
     PermissionStatus(Permission),
@@ -780,6 +794,7 @@ pub enum DeviceCall {
 
 /// A backend's answer to a [`DeviceCall`].
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum DeviceValue {
     /// Answer to a permission call.
     Permission(PermissionState),
@@ -799,6 +814,7 @@ pub enum DeviceValue {
 
 /// Why a device call failed.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum DeviceError {
     /// The user refused the permission.
     Denied,
@@ -870,6 +886,7 @@ type Slot = Rc<RefCell<(Option<Result<DeviceValue, DeviceError>>, Option<Waker>)
 
 /// A sensor event delivered to a stream.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum DeviceEvent {
     /// A new position.
     Location(Location),

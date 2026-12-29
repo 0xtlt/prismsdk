@@ -1,101 +1,108 @@
-# Signed screen updates (experimental)
+# Signed app updates (experimental)
 
-An over-the-air (OTA) update can change the result of a Rust calculation
-while a screen stays mounted. The application still owns the screen, its
-state and every side effect. An installed app needs **one native release
-with updates enabled** before it can receive a correction.
+Enable updates once for a Prism project. A correction can change several
+screens, private methods, event handlers, async tasks, routes and ordinary
+Rust modules together. Keep the existing Cargo project and
+`Application::run` entry point. The SDK supplies the update protocol.
+Application types need no extra traits or annotations.
 
-## Start with one Rust file
+## Enable the project
 
-Projects from `prism new` already call `logic::advance` in `src/logic.rs`.
-Updates are off by default. From the project directory, choose an HTTPS
-endpoint you control and a new signing key file outside the workspace.
+Run these commands from the app directory. Pick a private key path outside
+the entire Cargo workspace. Use an endpoint reachable before sign-in.
 
 ```sh
 prism ota init --url https://updates.example.org/latest --key ../release.der
 prism build ios
+prism build android
 ```
 
-`init` adds `[updates]` to `Prism.toml`, with the endpoint, public key and
-`enabled = true`. Back up the private key separately. Only the publisher
-needs it. Build the first native version with the Prism CLI and distribute
-it through your usual channel. Direct Cargo builds and web builds keep
-the ordinary Rust implementation.
+`init` creates a new Ed25519 key and appends an `[updates]` section to
+`Prism.toml`. Commit the public configuration. Back up the private key in
+a protected signing environment. Its holder can publish code with access
+to the app's data and services. Never put it in assets, source control or
+`[env]`. To change a pinned key, ship another native build.
 
-To correct the counter, edit the body of `advance` in that same file. Leave
-the function signature and all callers in place. For example, to count by
-five, use `count.saturating_add(5)`. Run your tests, then build the update.
+Distribute the enabled native build through your normal release process.
+Previously installed builds without the runtime cannot receive updates.
+Prism's CLI supplies the configuration at compile time. Plain Cargo builds
+and the server-rendered web backend stay on the original code.
+
+## Ship a fix
+
+For example, a sign-in route might reject the server's successful response.
+Fix the status check in the policy module, change the button's listener
+in the form and edit the next screen. Test the changes as usual. On the
+publisher's machine, install the `wasm32-wasip1` Rust target once
+(`mise install` in new projects or `rustup target add wasm32-wasip1`).
 
 ```sh
 prism ota build --revision 1 --key ../release.der
 ```
 
-Prism generates the WebAssembly library, builds it with the
-`wasm32-unknown-unknown` target, signs the result and checks that the
-interpreter can load it. The command prints a local `.prism` path. Test the
-file with the installed build, then serve it at the configured URL with
-HTTP 200. Return 204 when there is no update. Hosting stays under your
-control. Use an increasing revision for each new correction.
+The CLI asks Cargo to build the actual application binary, verifies that
+the interpreter can start it and prints the path to one signed `.prism`
+file. Serve those bytes at the configured HTTPS URL with status 200.
+Return 204 when there is no update. Hosting and rollout are under your
+control. Use an explicit loopback socket address for local HTTP tests.
 
-On launch, Prism restores the last confirmed update and checks the endpoint
-on its background pool. The UI can use native logic immediately. A result
-already shown stays in app state until the screen recomputes it. The first
-call after activation uses the correction. Keep the endpoint accessible
-before sign-in if a fix might affect the sign-in screen.
+Build from the release branch with the same SDK, bundle identifier, app
+version, declared permissions, signing key and `--flavor`. Choose a separate
+URL per release and flavor. Increase the revision for each published fix,
+including a revert. To retire updates incorporated into a new native build
+of the same version, set `[updates] native_revision` to the last included
+revision. Set `enabled = false` to disable updates in a new build.
 
-## Bring an existing module
+## What happens on a device
 
-For example, the sign-in screen might show “Retry” when the user cancels.
-The native provider can pass just the cancellation status to `src/login.rs`.
-A corrected file could look like this.
+1. A fresh installation starts the native app. Prism checks the endpoint
+   on a native worker before the user signs in. It verifies the signature,
+   target and revision before staging a bounded download in app-private
+   storage. The current session continues uninterrupted.
+2. On the next cold launch, Prism rechecks the signed bytes. The SDK starts
+   the portable app in a Wasmi interpreter. The app keeps its entities,
+   closures and tasks between events. The installed backend draws the
+   controls and provides the existing platform services.
+3. The first successful mount confirms the revision. An interrupted trial,
+   invalid module or trapped handler falls back to the last confirmed app
+   or the bundled native version. Prism remembers the highest revision
+   tried and never replays the triggering event. A restart loses in-memory
+   state. An earlier successful network request or storage write cannot
+   be undone. Keep persisted data backward compatible.
 
-```rust
-pub enum Notice { Cancelled, Retry }
+A missing data directory or an unreadable journal leaves the native app
+available. Deleting the app's data also resets the local revision history.
+A signed update with a logic error can render successfully. Test the exact
+artifact on an installed build before making it available to users.
 
-pub fn notice(cancelled: bool) -> Notice {
-    if cancelled { Notice::Cancelled } else { Notice::Retry }
-}
+## What can travel in a package
 
-pub fn retry_delay(attempt: u32, limit: u32) -> u32 {
-    attempt.saturating_mul(2).min(limit)
-}
-```
+- Cargo compiles the application's portable dependency tree. Generated
+  translations and data included in Rust travel with it. Files referenced
+  by native resource paths must already be present in the installation.
+- The active update runs application Rust in a single interpreted instance
+  per window. Native rendering and `cx.fetch` use the installed backend,
+  with network requests on the native worker pool. Guest `cx.background`
+  closures execute locally and take time on the same thread. Benchmark
+  intensive work and animation on target devices.
+- The interpreter has a clock and randomness. It has no direct filesystem,
+  raw sockets, process environment, OS threads or JIT. Use Prism's platform
+  APIs. Native-only crates, FFI, direct filesystem access and APIs missing
+  from the installed build require a native release. A compile failure
+  stops packaging.
+- The signed package limit is 16 MiB. A window gets 64 MiB of linear
+  memory and a 4 MiB message limit. The current bridge snapshots local
+  and cloud key-value stores at startup. The HTTP bridge bounds responses
+  to 768 KiB and buffers streamed responses. Device permissions and linked
+  native capabilities are those of the installed binary.
 
-Replace `mod login;` with `prism::logic!(login);` and call
-`login::start_updates(cx);` once at the beginning of the `Application::run`
-closure. Keep `prism_build::link_app()` in `build.rs`. Use `--module login`
-with `prism ota init` instead of the default `logic`. Calls such as
-`login::notice(cancelled)` stay the same. Prism generates the binding for
-every public function in the selected file. Private helpers travel with it.
-
-- Use a single self-contained file of pure functions. The CLI accepts
-  named inputs and an explicit, owned result. Use booleans, fixed-width
-  integers up to 64 bits, `char`, `String`, tuples, `Option`, `Result`,
-  `Box`, `Vec` and plain structs or enums declared there. Inputs can also
-  use `&str`, `&[T]` or `&T`. Prism derives the codecs. Keep the file
-  independent of external crates and platform APIs.
-  The compiler checks types. The author still has to keep functions pure.
-- Keep passwords, tokens, authorization, network requests and navigation
-  effects in the native app. Prefer a small enum the host can act on.
-  Decoding a valid enum guarantees its shape. Check business constraints
-  separately before taking an action.
-- The package is scoped to the project's base bundle ID, flavor, public key,
-  module, app version and a digest of function signatures and data types.
-  Use the same `--flavor` for native and update builds. Build a fix from
-  the released version. Changes to signatures, parameter names or message
-  types can require another native build. Adding a platform API always does.
-  To retire a fix in the same app version, set `[updates] native_revision`
-  to the last revision incorporated in the binary.
-- A native call with no active update only checks a flag. Updated calls run
-  on the caller's thread and share compiled code across threads. Each gets
-  fresh, isolated memory. A failed calculation uses the native body for
-  that call and rolls the module back for subsequent calls. Signed code can
-  still produce a valid but incorrect answer. Test before rollout.
-- Prism saves the trial revision before activation and queues a checkpoint
-  after confirmation or rollback in the app's data directory. An interrupted
-  trial keeps the previous confirmed code. Without a data directory the
-  update lasts only for the process. See [recovery](#recovery-and-retirement)
-  and [limits](#limits-and-distribution).
+Review [Apple's software requirements](https://developer.apple.com/app-store/review/guidelines/#software-requirements)
+and [Google Play's device and network abuse policy](https://support.google.com/googleplay/android-developer/answer/16559646?hl=en)
+for your distribution channel before enabling updates. A signature and
+an interpreter give no guarantee of store approval. In particular, Apple
+restricts downloaded code that changes app features or functionality.
+Keep new features, permissions, native integrations and platform changes
+in the regular store release.
 
 ## Custom handlers with explicit validation
 
@@ -249,9 +256,9 @@ See [background work](async.md) for the native pool.
   revision. Restoring an older or equal package now selects native logic.
   A higher compatible revision remains eligible.
 
-## Limits and distribution
+## Limits of the low-level API
 
-Wasmi interprets a module of up to 2 MiB with no imports, start function,
+The isolated screen API uses Wasmi to interpret a module of up to 2 MiB with no imports, start function,
 JIT or guest threads. Each instance has at most 8 MiB of linear memory.
 The input and output each have a 64 KiB JSON limit. The two exports share
 a budget of two million fuel units per message. Fuel bounds interpreter
@@ -259,15 +266,6 @@ work, and gives no wall-clock or frame-time guarantee. Profile on target
 devices and limit concurrent jobs. Keep animation, continuous gestures and
 expensive native work in the host.
 
-This experiment provides no hosted update service, automatic rollout,
-platform permission changes or native binary replacement. Distribution
-rules still apply to signed and interpreted code. Review
-[Apple's software requirements](https://developer.apple.com/app-store/review/guidelines/#software-requirements)
-and [Google Play's device and network abuse policy](https://support.google.com/googleplay/android-developer/answer/16559646?hl=en)
-before enabling it in a distributed app.
-
-In this repository, `mise run test-ota` builds the Rust example, signs it
-with a disposable key and exercises the handoff on a mirrored Prism screen
-over loopback. It also builds a login module with the CLI and runs the same
-native executable against damaged, incompatible, working and faulty updates,
-then restarts it offline.
+In the Prism workspace, `mise run test-ota` builds an isolated counter
+and a multi-file application. It runs the same native executable through
+a login fix over loopback, a faulty update, recovery and an offline launch.

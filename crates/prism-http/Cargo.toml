@@ -17,15 +17,24 @@ categories = ["web-programming::http-client", "gui"]
 # The crate is `prismsdk-http` on crates.io; code still writes `prism_http`.
 name = "prism_http"
 
+[features]
+ota = ["prism-core/ota", "dep:serde"]
+
 [dependencies]
+serde = { version = "1", features = ["derive"], optional = true }
 prism-core.workspace = true
-# `public_only` plugs a resolver into ureq's unversioned API: pinned to
-# the minor version it was written for.
-ureq = { version = "~3.5.2", default-features = false, features = ["rustls", "gzip"] }
 serde_json.workspace = true
 # OAuth: PKCE (S256) and random state.
 sha2 = "0.10"
 getrandom = "0.3"
+
+# `public_only` plugs a resolver into ureq's unversioned API. The portable
+# application sends its requests through the installed app's TLS stack.
+[target.'cfg(not(target_os = "wasi"))'.dependencies]
+ureq = { version = "~3.5.2", default-features = false, features = ["rustls", "gzip"] }
+
+[target.'cfg(target_os = "wasi")'.dependencies]
+ureq = { version = "~3.5.2", default-features = false }
 
 [package.metadata.docs.rs]
 rustdoc-args = ["--cfg", "docsrs"]

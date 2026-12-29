@@ -25,8 +25,8 @@ native = ["dep:prism-macos", "dep:prism-ios", "dep:prism-watchos", "dep:prism-li
 web = ["dep:prism-web"]
 # SQL (sqlx + SQLite): on the device natively, on the server for the web.
 db = ["dep:prism-db"]
-# Signed, interpreted updates to selected screen logic. Experimental.
-ota = ["dep:prism-ota"]
+# Signed, interpreted updates to the Prism app. Experimental.
+ota = ["dep:prism-ota", "prism-ota/app"]
 # Apple platforms (#314): Sign in with Apple, web sign-in (OAuth) and passkeys
 # link AuthenticationServices, the photo picker links PhotosUI. Each one costs
 # ~1 s of dyld work at every launch in the simulator, so apps ask for them.

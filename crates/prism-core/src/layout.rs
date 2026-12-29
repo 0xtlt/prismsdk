@@ -18,6 +18,7 @@ use crate::style::Length;
 /// The size of one grid column or row (CSS `<track-size>`), or a repetition
 /// of tracks (`repeat()`).
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum GridTrack {
     /// Fixed size, points (`172px`).
     Px(f32),
@@ -40,6 +41,7 @@ pub enum GridTrack {
 
 /// How many times a [`GridTrack::Repeat`] repeats.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum Repetition {
     /// A fixed number of times.
     Count(u16),
@@ -145,6 +147,7 @@ pub fn auto_fit(track: impl Into<GridTrack>) -> GridTrack {
 
 /// How a [`scroll`](crate::scroll) view shows its scroll bars (#132).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum Scrollbar {
     /// The platform's usual bars (the default). On macOS with a mouse, or
     /// with « Show scroll bars: Always », they stay and take room.
@@ -170,6 +173,7 @@ impl Scrollbar {
 
 /// Which way a [`scroll`](crate::scroll) view scrolls.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum ScrollAxis {
     /// Top to bottom (the default).
     #[default]

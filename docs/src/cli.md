@@ -47,13 +47,12 @@ extension, the Android Java host) are embedded in the binary and written under
 
 ## Signed updates
 
-`prism ota init --url <https-url> --key <new-file> [--module <name>]`
-creates an external signing key and adds `[updates]` to `Prism.toml`.
-New projects already have `src/logic.rs` wired into the app. Updates are
-disabled by default. After shipping the enabled native build, use
+`prism ota init --url <https-url> --key <new-file>` creates an external
+signing key and adds `[updates]` to `Prism.toml`. Ship the enabled native
+build once. Edit ordinary Rust files and run
 `prism ota build --revision <n> --key <file> [--flavor <name>]` to create
-a signed file to serve at that URL. See [signed screen updates](guide/ota.md)
-for the supported Rust types, rollout and recovery.
+one signed app package to serve at that URL. See [signed app updates](guide/ota.md)
+for compatibility, testing and recovery.
 
 ## `Prism.toml`
 

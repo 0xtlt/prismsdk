@@ -1,23 +1,19 @@
-//! Experimental, signed updates for a screen's Rust logic.
+//! Experimental signed application updates for Prism.
 //!
-//! The native app owns rendering, effects and state. A screen can opt into
-//! passing selected messages to a signed WebAssembly module. The module
-//! receives JSON and returns a proposed result the screen must validate.
-//! No platform functions are exposed to the module.
-//!
-//! Use `prism ota init` and `prism ota build` with ordinary functions in
-//! `src/logic.rs`. For explicit handling, use `prism::ota` in the app and
-//! `prism_ota::export!` in a `wasm32-unknown-unknown` cdylib.
+//! The project flow uses `prism ota init` and `prism ota build`. The
+//! lower-level screen API accepts isolated, host-validated computations.
 //! See the [guide](https://prismsdk.dev/guide/ota.html).
 
 #![warn(missing_docs)]
 #![deny(unsafe_code)]
 
+#[cfg(all(feature = "app", any(target_os = "wasi", not(target_arch = "wasm32"))))]
+#[doc(hidden)]
+pub mod app;
+
 /// Maximum encoded input or output of a single call, in bytes.
 pub const MAX_MESSAGE: usize = 64 * 1024;
 
-#[cfg(not(target_arch = "wasm32"))]
-mod logic;
 #[cfg(not(target_arch = "wasm32"))]
 mod package;
 #[cfg(not(target_arch = "wasm32"))]
@@ -25,15 +21,11 @@ mod slot;
 #[cfg(not(target_arch = "wasm32"))]
 mod vm;
 #[cfg(not(target_arch = "wasm32"))]
-#[doc(hidden)]
-pub use logic::Logic;
-#[cfg(not(target_arch = "wasm32"))]
 pub use package::{Error, MAX_PACKAGE, Prepared, Target, allowed_endpoint};
 #[cfg(not(target_arch = "wasm32"))]
 pub use slot::{MAX_CHECKPOINT, Reply, Slot};
 
-#[doc(hidden)]
-pub use serde;
+#[cfg(target_arch = "wasm32")]
 #[doc(hidden)]
 pub use serde_json;
 

@@ -11,6 +11,7 @@ use crate::style::{Style, StyleContext};
 
 /// One interaction state a style can refine.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum Interaction {
     /// The pointer is over the node (or one of its descendants). Devices
     /// without a pointer never hover; on tvOS the focused node hovers.
@@ -165,10 +166,13 @@ type Rule = Rc<dyn Fn(Style) -> Style>;
 /// into pseudo-class rules. Several states at once apply in the order of
 /// [`Interaction::ALL`] ([`Style::interacted`]).
 #[derive(Clone, Default)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct States {
     /// Each refinement: its state, the group it follows when named (#212).
+    #[cfg_attr(feature = "ota", serde(skip))]
     rules: Vec<(Interaction, Option<Rc<str>>, Rule)>,
     resolved: Vec<(Interaction, Option<Rc<str>>, Style)>,
+    #[cfg_attr(feature = "ota", serde(skip))]
     cx: Option<StyleContext>,
 }
 

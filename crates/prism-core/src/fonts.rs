@@ -39,6 +39,7 @@ use crate::surfaces::PlatformRequest;
 
 /// Where a run-time font comes from.
 #[derive(Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum FontSource {
     /// An address: `https://…`, an app path (`/fonts/lora.woff2`, resolved
     /// against the page on the web), an asset (`fonts/extra.ttf`) or a file
@@ -59,6 +60,7 @@ impl std::fmt::Debug for FontSource {
 
 /// A font face to register while the app runs ([`App::load_font`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct FontFace {
     /// The family texts use (`.font_family(…)`).
     pub family: String,

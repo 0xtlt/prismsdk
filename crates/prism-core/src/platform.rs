@@ -16,6 +16,7 @@ use std::ops::BitOr;
 
 /// Where the app runs. The web backend reports `Web` whatever the server's OS.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum Platform {
     /// iPhone and iPad (iOS, iPadOS).
     Ios,
@@ -120,6 +121,7 @@ impl Platform {
 
 /// A set of platforms: `Platform::Ios | Platform::Web`, `Platform::MOBILE`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct Platforms(u16);
 
 impl Platforms {

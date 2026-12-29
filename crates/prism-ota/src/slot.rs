@@ -61,10 +61,6 @@ impl<I, O> Slot<I, O> {
         self.trial
     }
 
-    pub(crate) fn has_update(&self) -> bool {
-        self.current.is_some()
-    }
-
     /// Switch at an event boundary. A candidate prepared before another
     /// activation must still be newer. Only a previously successful module
     /// can become a fallback.
@@ -102,10 +98,6 @@ impl<I, O> Slot<I, O> {
     /// (before the first call), confirmation or rollback. The app persists
     /// its own state separately.
     pub fn checkpoint(&self) -> Vec<u8> {
-        self.checkpoint_at(self.highest)
-    }
-
-    pub(crate) fn checkpoint_at(&self, highest: u64) -> Vec<u8> {
         let confirmed = if self.trial {
             &self.previous
         } else {
@@ -113,7 +105,7 @@ impl<I, O> Slot<I, O> {
         };
         let mut data = Vec::new();
         data.extend_from_slice(self.target.scope().as_ref());
-        data.extend_from_slice(&highest.to_le_bytes());
+        data.extend_from_slice(&self.highest.to_le_bytes());
         if let Some(update) = confirmed {
             data.extend_from_slice(&update.packet);
         }
@@ -178,36 +170,19 @@ impl<I: Serialize, O: DeserializeOwned> Slot<I, O> {
         I: Send + 'static,
         O: Send + 'static,
     {
-        let run = self.worker()?;
-        Some(move || run(&input))
+        let active = self.current.as_ref()?;
+        let module = active.vm.module.clone();
+        let generation = active.generation.clone();
+        Some(move || Reply {
+            generation,
+            output: Vm::instantiate(module).and_then(|mut vm| vm.dispatch(&input)),
+        })
     }
 
     /// Validate a worker reply like [`Self::dispatch`]. Results from a different
     /// slot or activation are discarded without touching the current handler.
     /// The caller still owns ordering and cancellation within one activation.
     pub fn finish(&mut self, reply: Reply<O>, accept: impl FnOnce(&O) -> bool) -> Result<O, Error> {
-        self.finish_as(reply, accept)
-    }
-
-    // Generated modules have one signature per function. All of them share
-    // the same version, validation and rollback boundary.
-    pub(crate) fn worker<A: Serialize, R: DeserializeOwned>(
-        &self,
-    ) -> Option<impl FnOnce(&A) -> Reply<R> + Send + 'static + use<A, R, I, O>> {
-        let active = self.current.as_ref()?;
-        let module = active.vm.module.clone();
-        let generation = active.generation.clone();
-        Some(move |input: &A| Reply {
-            generation,
-            output: Vm::instantiate(module).and_then(|mut vm| vm.dispatch(input)),
-        })
-    }
-
-    pub(crate) fn finish_as<R>(
-        &mut self,
-        reply: Reply<R>,
-        accept: impl FnOnce(&R) -> bool,
-    ) -> Result<R, Error> {
         if !self
             .current
             .as_ref()
@@ -218,11 +193,11 @@ impl<I: Serialize, O: DeserializeOwned> Slot<I, O> {
         self.accept(reply.output, accept)
     }
 
-    fn accept<R>(
+    fn accept(
         &mut self,
-        output: Result<R, Error>,
-        accept: impl FnOnce(&R) -> bool,
-    ) -> Result<R, Error> {
+        output: Result<O, Error>,
+        accept: impl FnOnce(&O) -> bool,
+    ) -> Result<O, Error> {
         let output = output.and_then(|value| {
             if accept(&value) {
                 Ok(value)

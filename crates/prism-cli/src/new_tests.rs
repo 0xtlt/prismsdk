@@ -38,10 +38,6 @@ fn creates_a_project_named_after_the_directory() {
     let lib = read(&dir, "src/lib.rs");
     assert!(lib.contains(".title(\"My Cool App\")") && !lib.contains("{title}"));
     assert!(lib.contains("prism::android_main!(run);"));
-    assert!(lib.contains("prism::logic!(logic);"));
-    assert!(lib.contains("logic::start_updates(cx);"));
-    assert!(lib.contains("logic::advance(this.count)"));
-    assert!(read(&dir, "src/logic.rs").contains("pub fn advance("));
     // The app's own binary gets its link settings (Apple: Swift rpath;
     // Windows: the WinUI runtime, manifest, icon, version, no console).
     let build = read(&dir, "build.rs");
@@ -85,7 +81,6 @@ fn creates_a_project_named_after_the_directory() {
     assert_eq!(loaded.bundle_id, "dev.prism.my-cool-app");
     assert_eq!(loaded.version, "0.1.0");
     assert_eq!(loaded.languages, ["en", "fr"]);
-    assert!(loaded.resolved_manifest.updates.is_none());
     // Never overwrites.
     let err = create(dir.to_str().unwrap(), Some(repo())).unwrap_err();
     assert!(err.contains("already exists"), "{err}");

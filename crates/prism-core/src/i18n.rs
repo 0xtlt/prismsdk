@@ -24,6 +24,7 @@ use crate::app::App;
 
 /// A BCP 47 language tag such as `en-US`, `fr-FR` or `ar`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct Locale(String);
 
 impl Default for Locale {
@@ -126,6 +127,7 @@ impl Display for Locale {
 
 /// Layout direction: right-to-left mirrors rows, paddings and text alignment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum Direction {
     #[default]
     /// Left to right.

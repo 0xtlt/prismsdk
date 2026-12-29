@@ -313,7 +313,13 @@ impl AsyncApp {
         work: impl FnOnce() -> R + Send + 'static,
     ) -> Background<R> {
         let (future, job) = self.background_job(work);
+        #[cfg(not(all(target_os = "wasi", feature = "ota")))]
         pool::global().submit(job);
+        // WASI preview 1 has no OS threads. Native services such as HTTP
+        // submit to the host pool separately. A local pure closure still
+        // completes with its ordinary Rust types in this instance.
+        #[cfg(all(target_os = "wasi", feature = "ota"))]
+        job();
         future
     }
 
@@ -384,8 +390,7 @@ pub fn background_threads() -> usize {
 
 /// Runs `job` on the [`AsyncApp::background`] pool, outside any task
 /// (answers to an app scheme's requests, #343). A panic in it is caught.
-#[doc(hidden)]
-pub fn run_in_background(job: impl FnOnce() + Send + 'static) {
+pub(crate) fn run_in_background(job: impl FnOnce() + Send + 'static) {
     pool::global().submit(Box::new(job));
 }
 
@@ -531,6 +536,32 @@ pub struct Background<R> {
     /// Set when the future is dropped (its task cancelled): work that has
     /// not started yet is skipped.
     cancelled: Arc<std::sync::atomic::AtomicBool>,
+}
+
+#[cfg(all(target_os = "wasi", feature = "ota"))]
+impl<R: 'static> Background<R> {
+    /// A native backend will provide the value in a subsequent turn.
+    #[doc(hidden)]
+    pub fn from_host() -> (Self, impl FnOnce(R)) {
+        let slot = Arc::new(Mutex::new((None, None::<Waker>)));
+        let pending = Self {
+            slot: slot.clone(),
+            cancelled: Arc::default(),
+        };
+        let cancelled = pending.cancelled.clone();
+        (pending, move |result| {
+            if !cancelled.load(std::sync::atomic::Ordering::SeqCst) {
+                let waker = {
+                    let mut state = slot.lock().unwrap_or_else(|e| e.into_inner());
+                    state.0 = Some(result);
+                    state.1.take()
+                };
+                if let Some(w) = waker {
+                    w.wake();
+                }
+            }
+        })
+    }
 }
 
 impl<R> Drop for Background<R> {

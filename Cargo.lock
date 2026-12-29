@@ -2238,11 +2238,9 @@ dependencies = [
  "prismsdk-build",
  "prismsdk-core",
  "prismsdk-ota",
- "quote",
  "ring",
  "serde",
  "serde_json",
- "syn 2.0.119",
  "tempfile",
  "toml",
  "ureq",
@@ -2277,6 +2275,7 @@ version = "0.7.5"
 dependencies = [
  "getrandom 0.3.4",
  "prismsdk-core",
+ "serde",
  "serde_json",
  "sha2 0.10.9",
  "ureq",
@@ -2368,6 +2367,7 @@ dependencies = [
  "ring",
  "serde",
  "serde_json",
+ "tempfile",
  "wasmi",
  "wat",
 ]

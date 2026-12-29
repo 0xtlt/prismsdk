@@ -106,15 +106,6 @@ impl Target {
         cx: &AsyncApp,
         url: impl Into<String>,
     ) -> Background<Result<Option<Prepared>, Error>> {
-        self.check_after(cx, url, self.native_revision)
-    }
-
-    pub(crate) fn check_after(
-        self,
-        cx: &AsyncApp,
-        url: impl Into<String>,
-        highest: u64,
-    ) -> Background<Result<Option<Prepared>, Error>> {
         let url = url.into();
         cx.background(move || {
             if !allowed_endpoint(&url) {
@@ -126,7 +117,7 @@ impl Target {
                 .send_blocking()
                 .map_err(|_| Error::Download)?;
             match response.status {
-                200 => self.prepare_after(response.body, highest).map(Some),
+                200 => self.prepare(response.body).map(Some),
                 204 | 304 => Ok(None),
                 _ => Err(Error::Download),
             }
@@ -156,50 +147,27 @@ impl Target {
         wasm: &[u8],
         sign: impl FnOnce(&[u8]) -> [u8; SIGNATURE],
     ) -> Result<Vec<u8>, Error> {
-        if wasm.is_empty() || wasm.len() > MAX_PACKAGE - HEADER - SIGNATURE {
-            return Err(Error::Package);
+        self.policy().package(revision, wasm, sign)
+    }
+
+    fn policy(&self) -> Policy {
+        Policy {
+            scope: self.scope(),
+            native_revision: self.native_revision,
+            public_key: self.public_key,
+            limit: MAX_PACKAGE,
         }
-        if revision <= self.native_revision {
-            return Err(Error::Stale);
-        }
-        let mut packet = Vec::with_capacity(HEADER + wasm.len() + SIGNATURE);
-        packet.extend_from_slice(DOMAIN);
-        packet.extend_from_slice(self.scope().as_ref());
-        packet.extend_from_slice(&revision.to_le_bytes());
-        packet.extend_from_slice(wasm);
-        let sig = sign(&packet);
-        packet.extend_from_slice(&sig);
-        self.verify(&packet)?;
-        Ok(packet)
     }
 
     pub(crate) fn verify(&self, packet: &[u8]) -> Result<u64, Error> {
-        if !(HEADER + SIGNATURE + 1..=MAX_PACKAGE).contains(&packet.len())
-            || !packet.starts_with(DOMAIN)
-        {
-            return Err(Error::Package);
-        }
-        let (message, sig) = packet.split_at(packet.len() - SIGNATURE);
-        signature::UnparsedPublicKey::new(&signature::ED25519, self.public_key)
-            .verify(message, sig)
-            .map_err(|_| Error::Signature)?;
-        if &message[DOMAIN.len()..HEADER - 8] != self.scope().as_ref() {
-            return Err(Error::Incompatible);
-        }
-        Ok(u64::from_le_bytes(
-            message[HEADER - 8..HEADER].try_into().unwrap(),
-        ))
+        self.policy().verify(packet)
     }
 
     /// Verify the package, then prepare a bounded interpreter. Do this on a
     /// background worker. The live screen is untouched until `Slot::activate`.
     pub fn prepare(&self, packet: Vec<u8>) -> Result<Prepared, Error> {
-        self.prepare_after(packet, self.native_revision)
-    }
-
-    fn prepare_after(&self, packet: Vec<u8>, highest: u64) -> Result<Prepared, Error> {
         let revision = self.verify(&packet)?;
-        if revision <= highest {
+        if revision <= self.native_revision {
             return Err(Error::Stale);
         }
         let vm = Vm::load(&packet[HEADER..packet.len() - SIGNATURE])?;
@@ -213,18 +181,75 @@ impl Target {
     }
 }
 
-/// Whether transport to this publisher uses HTTPS or a loopback test socket.
+/// Shared framing. A screen and an application have disjoint scopes and
+/// independently enforced size limits.
+pub(crate) struct Policy {
+    pub scope: digest::Digest,
+    pub native_revision: u64,
+    pub public_key: [u8; 32],
+    pub limit: usize,
+}
+
+impl Policy {
+    pub(crate) fn package(
+        &self,
+        revision: u64,
+        wasm: &[u8],
+        sign: impl FnOnce(&[u8]) -> [u8; SIGNATURE],
+    ) -> Result<Vec<u8>, Error> {
+        if wasm.is_empty() || wasm.len() > self.limit - HEADER - SIGNATURE {
+            return Err(Error::Package);
+        }
+        if revision <= self.native_revision {
+            return Err(Error::Stale);
+        }
+        let mut packet = Vec::with_capacity(HEADER + wasm.len() + SIGNATURE);
+        packet.extend_from_slice(DOMAIN);
+        packet.extend_from_slice(self.scope.as_ref());
+        packet.extend_from_slice(&revision.to_le_bytes());
+        packet.extend_from_slice(wasm);
+        let sig = sign(&packet);
+        packet.extend_from_slice(&sig);
+        self.verify(&packet)?;
+        Ok(packet)
+    }
+
+    pub(crate) fn verify(&self, packet: &[u8]) -> Result<u64, Error> {
+        if !(HEADER + SIGNATURE + 1..=self.limit).contains(&packet.len())
+            || !packet.starts_with(DOMAIN)
+        {
+            return Err(Error::Package);
+        }
+        let (message, sig) = packet.split_at(packet.len() - SIGNATURE);
+        signature::UnparsedPublicKey::new(&signature::ED25519, self.public_key)
+            .verify(message, sig)
+            .map_err(|_| Error::Signature)?;
+        if &message[DOMAIN.len()..HEADER - 8] != self.scope.as_ref() {
+            return Err(Error::Incompatible);
+        }
+        Ok(u64::from_le_bytes(
+            message[HEADER - 8..HEADER].try_into().unwrap(),
+        ))
+    }
+
+    #[cfg(feature = "app")]
+    pub(crate) fn open<'a>(&self, packet: &'a [u8]) -> Result<(u64, &'a [u8]), Error> {
+        let revision = self.verify(packet)?;
+        if revision <= self.native_revision {
+            return Err(Error::Stale);
+        }
+        Ok((revision, &packet[HEADER..packet.len() - SIGNATURE]))
+    }
+}
+
+/// A remote HTTPS endpoint, or an explicit loopback socket for local tests.
 pub fn allowed_endpoint(url: &str) -> bool {
-    url.strip_prefix("https://").is_some_and(|s| {
-        !s.split(['/', '?', '#'])
-            .next()
-            .unwrap_or_default()
-            .is_empty()
-    }) || url
-        .strip_prefix("http://")
-        .and_then(|s| s.split(['/', '?', '#']).next())
-        .and_then(|authority| authority.parse::<std::net::SocketAddr>().ok())
-        .is_some_and(|addr| addr.ip().is_loopback())
+    url.starts_with("https://")
+        || url
+            .strip_prefix("http://")
+            .and_then(|s| s.split(['/', '?', '#']).next())
+            .and_then(|authority| authority.parse::<std::net::SocketAddr>().ok())
+            .is_some_and(|addr| addr.ip().is_loopback())
 }
 
 #[test]

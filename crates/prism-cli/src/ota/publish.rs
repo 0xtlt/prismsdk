@@ -1,9 +1,8 @@
 //! The private key belongs only to the publisher. Cargo receives neither
 //! its path nor its bytes from this command.
-use super::{Plan, STANDARD, Settings, generate, hash};
+use super::{Plan, STANDARD, Settings};
 use crate::config::{FlavorMode, Project};
 use base64::Engine as _;
-use prism_ota::Target;
 use ring::rand::SystemRandom;
 use ring::signature::{Ed25519KeyPair, KeyPair};
 use std::fs;
@@ -12,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const HELP: &str = "\
-prism ota init --url <https-url> --key <new-file> [--module <name>]
+prism ota init --url <https-url> --key <new-file>
                                          Set up Prism.toml and create an external signing key
 prism ota build --revision <n> --key <file> [--flavor <name>]
                                          Build and sign a local package for [updates]
@@ -28,7 +27,6 @@ pub fn run(args: &[String]) -> Result<(), String> {
     }
     let mut key = None;
     let mut url = None;
-    let mut module = None;
     let mut flavor = None;
     let mut revision = None;
     for pair in args[1..].chunks(2) {
@@ -41,7 +39,6 @@ pub fn run(args: &[String]) -> Result<(), String> {
         match flag.as_str() {
             "--key" if key.is_none() => key = Some(Path::new(value)),
             "--url" if action == "init" && url.is_none() => url = Some(value.clone()),
-            "--module" if action == "init" && module.is_none() => module = Some(value.clone()),
             "--revision" if action == "build" && revision.is_none() => {
                 revision = Some(
                     value
@@ -57,7 +54,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     match action.as_str() {
         "init" => {
             let project = Project::find_with_flavor(None, FlavorMode::Normal)?;
-            init(&project, key, url.ok_or(HELP)?, module)?;
+            init(&project, key, url.ok_or(HELP)?)?;
         }
         "build" => {
             let revision = revision.ok_or(HELP)?;
@@ -69,27 +66,18 @@ pub fn run(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-pub(super) fn init(
-    p: &Project,
-    key: &Path,
-    url: String,
-    module: Option<String>,
-) -> Result<(), String> {
+pub(super) fn init(p: &Project, key: &Path, url: String) -> Result<(), String> {
     let path = p.root.join("Prism.toml");
     let original = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     if p.resolved_manifest.updates.is_some() {
         return Err("Prism.toml already configures [updates]. Its key was left untouched".into());
     }
     let mut settings = Settings {
-        module,
         url: Some(url),
         ..Default::default()
     };
     settings.validate()?;
-    let name = settings.module().to_owned();
-    let file = p.root.join("src").join(format!("{name}.rs"));
-    let source = fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
-    generate::generate(&source)?;
+    super::feature(p)?;
     let parent = key
         .parent()
         .filter(|d| !d.as_os_str().is_empty())
@@ -116,7 +104,7 @@ pub(super) fn init(
     tmp.persist(&path)
         .map_err(|e| format!("could not save Prism.toml: {e}. The key file was created"))?;
     println!(
-        "Configured src/{name}.rs. Keep the signing key private and back it up.\nExisting apps need prism::logic!({name}) and {name}::start_updates(cx) at launch. New projects include both for logic."
+        "Configured application updates. Back up the private key outside the workspace. Ship one native build with prism build before publishing updates."
     );
     Ok(())
 }
@@ -142,90 +130,66 @@ pub(super) fn keygen(path: &Path) -> Result<String, String> {
 
 pub(super) fn package(p: &Project, key_path: &Path, revision: u64) -> Result<PathBuf, String> {
     let plan = Plan::load(p)?.ok_or("enable [updates] in Prism.toml first")?;
-    let native_revision = plan.settings.native_revision.unwrap_or_default();
-    if revision <= native_revision {
+    if revision <= plan.config.native_revision {
         return Err("revision must be greater than [updates] native_revision".into());
     }
     let key = Ed25519KeyPair::from_pkcs8(&fs::read(key_path).map_err(|e| e.to_string())?)
         .map_err(|_| "expected an Ed25519 PKCS#8 key from prism ota init")?;
-    if key.public_key().as_ref() != plan.key {
+    if key.public_key().as_ref() != plan.config.public_key {
         return Err("signing key does not match [updates] public_key".into());
     }
     let out = p.platform_out_dir("ota").join(&p.package);
     fs::create_dir_all(&out).map_err(|e| e.to_string())?;
-    let wasm = compile(&out, &plan.module.guest)?;
-    // The configuration lives for this one-shot CLI invocation, just like
-    // the string literals compiled into the corresponding native app.
-    let target = Target {
-        application: plan.app.to_owned().leak(),
-        channel: plan.channel.leak(),
-        screen: plan.settings.module().to_owned().leak(),
-        runtime: plan.runtime.leak(),
-        schema: 1,
-        native_revision,
-        public_key: plan.key,
-    };
-    let packet = target
+    let wasm = compile(p, &plan.feature)?;
+    let packet = plan
+        .config
         .package(revision, &wasm, |m| {
             key.sign(m).as_ref().try_into().unwrap()
         })
-        .map_err(|e| e.to_string())?;
-    target.prepare(packet.clone()).map_err(|e| e.to_string())?;
-    let path = out.join(format!("{}-{revision}.prism", target.screen));
+        .map_err(|e| format!("cannot package the application: {e}"))?;
+    let path = out.join(format!("{}-{revision}.prism", p.package));
     let mut file = tempfile::NamedTempFile::new_in(&out).map_err(|e| e.to_string())?;
     file.write_all(&packet).map_err(|e| e.to_string())?;
     file.persist(&path).map_err(|e| e.to_string())?;
     Ok(path)
 }
 
-fn compile(out: &Path, source: &str) -> Result<Vec<u8>, String> {
-    let temp = tempfile::tempdir_in(out).map_err(|e| e.to_string())?;
-    let name = format!("prism_update_{}", hash(source.as_bytes()));
-    let dep = match crate::new::default_prism() {
-        Some(repo) => {
-            let path = crate::new::toml_path(&repo.join("crates/prism-ota"));
-            format!("path = {}", toml::Value::String(path))
-        }
-        None => format!("version = \"={}\"", env!("CARGO_PKG_VERSION")),
-    };
-    let manifest = format!(
-        r#"[package]
-name = "{name}"
-version = "0.0.0"
-edition = "2024"
-publish = false
-[workspace]
-[lib]
-path = "lib.rs"
-crate-type = ["cdylib"]
-[dependencies]
-prism-ota = {{ package = "prismsdk-ota", {dep} }}
-[profile.release]
-strip = "symbols"
-"#
-    );
-    fs::write(temp.path().join("Cargo.toml"), manifest).map_err(|e| e.to_string())?;
-    fs::write(temp.path().join("lib.rs"), source).map_err(|e| e.to_string())?;
-    let target = out.join("build");
-    let status = Command::new("cargo")
-        .current_dir(temp.path())
+// Use Cargo's real target, including path dependencies, modules, generated
+// strings and build scripts. The CLI never parses the application's sources.
+fn compile(p: &Project, feature: &str) -> Result<Vec<u8>, String> {
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let mut cmd = Command::new(cargo);
+    p.apply_compile_env(&mut cmd);
+    let status = cmd
+        .current_dir(&p.root)
+        .env_remove("PRISM_OTA_CONFIG")
         .args([
-            "build",
+            "rustc",
             "--release",
+            "--package",
+            &p.package,
+            "--bin",
+            &p.package,
+            "--features",
+            feature,
             "--target",
-            "wasm32-unknown-unknown",
-            "--target-dir",
+            "wasm32-wasip1",
+            "--",
+            "-C",
+            "link-arg=--export=prism_app_input_v1",
+            "-C",
+            "link-arg=--export=prism_app_call_v1",
+            "-C",
+            "strip=symbols",
         ])
-        .arg(&target)
         .status()
-        .map_err(|e| format!("cargo: {e}"))?;
+        .map_err(|e| format!("cargo rustc: {e}"))?;
     if !status.success() {
-        return Err("could not compile logic. Install wasm32-unknown-unknown for this Rust toolchain and keep the module self-contained".into());
+        return Err("could not compile the app for wasm32-wasip1. Check that the Rust target is installed and that dependencies support it. No update was published.".into());
     }
-    fs::read(
-        target
-            .join("wasm32-unknown-unknown/release")
-            .join(format!("{name}.wasm")),
-    )
-    .map_err(|e| e.to_string())
+    let path = p
+        .target_dir
+        .join("wasm32-wasip1/release")
+        .join(format!("{}.wasm", p.package));
+    fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))
 }

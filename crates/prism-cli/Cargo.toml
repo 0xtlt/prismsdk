@@ -32,10 +32,8 @@ base64 = "0.22"
 prism-apple-build.workspace = true
 # `prism build windows`: the Windows App SDK runtime's files.
 prism-build.workspace = true
-# Generate both sides of an opt-in Rust module and verify its signed package.
-prism-ota.workspace = true
-syn = { version = "2", features = ["full"] }
-quote = "1"
+# Sign and verify app packages with the same runtime as the device.
+prism-ota = { workspace = true, features = ["app"] }
 # WASM islands: wasm-bindgen as a library (the version prism-island pins,
 # so users install no CLI), and their gzip / brotli sizes.
 wasm-bindgen-cli-support = "=0.2.130"

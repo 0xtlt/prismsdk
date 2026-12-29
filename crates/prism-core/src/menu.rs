@@ -22,6 +22,7 @@ use crate::surfaces::json_str;
 
 /// Visual role of a menu item or alert button.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum ActionRole {
     /// A regular item or button.
     #[default]
@@ -37,6 +38,7 @@ pub enum ActionRole {
 /// (Cut, Copy, Paste in a text field) or the window (Minimize, Zoom) like
 /// the system's own items; elsewhere these items are left out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum SystemAction {
     /// Undo in the focused text field (`undo:`, ⌘Z).
     Undo,
@@ -401,6 +403,7 @@ fn compile_items(
 /// A menu as platforms see it: no closures, actions identified by id. When
 /// one is chosen the backend reports `UiEvent::MenuSelect(id)`.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct MenuSpec {
     /// Title shown in the menu bar (empty for context menus and trays).
     pub title: String,
@@ -410,6 +413,7 @@ pub struct MenuSpec {
 
 /// One entry of a [`MenuSpec`], as platforms see it.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum MenuItemSpec {
     /// A selectable item.
     Action {
@@ -519,6 +523,7 @@ impl MenuItemSpec {
 
 /// How an [`Alert`] is presented.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub enum AlertStyle {
     /// A centered alert.
     #[default]
@@ -584,6 +589,7 @@ impl Alert {
 /// An alert as platforms see it. The chosen button is reported with
 /// `UiEvent::AlertAction(id, index)`.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct AlertSpec {
     /// Identifies the alert in `UiEvent::AlertAction`.
     pub id: u64,
@@ -675,6 +681,7 @@ impl Tray {
 
 /// A tray item as platforms see it (`PlatformRequest::SetTray`).
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "ota", derive(serde::Serialize, serde::Deserialize))]
 pub struct TraySpec {
     /// Identifies the item across updates.
     pub id: String,
